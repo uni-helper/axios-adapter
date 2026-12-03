@@ -70,12 +70,13 @@
     "dev:play:h5": "pnpm -C playground run dev:h5",
     "build:play:mp-weixin": "pnpm -C playground run build:mp-weixin",
     "dev:play:mp-weixin": "pnpm -C playground run dev:mp-weixin",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "prepublishOnly": "pnpm build",
     "release": "bumpp",
     "test": "vitest",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "typecheck:uni-app-x": "node scripts/check-uni-app-x.ts"
   },
   "peerDependencies": {
     "axios": "catalog:",

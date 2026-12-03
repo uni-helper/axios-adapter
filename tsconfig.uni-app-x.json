@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["@dcloudio/uni-app-x"],
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts", "test/global-extensions.test.ts"],
+  "exclude": ["node_modules", "dist"]
+}
