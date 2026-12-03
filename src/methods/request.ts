@@ -1,23 +1,42 @@
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
-import type { Method } from '../types'
+import type { Method, UniNetworkRequestWithoutCallback } from '../types'
 
 import { AxiosError, AxiosHeaders } from 'axios'
 // @ts-expect-error ignore
 import settle from 'axios/unsafe/core/settle'
-import { resolveUniAppRequestOptions } from '../utils'
+import { readUniResult, resolveUniAppRequestOptions, subscribeHeaders, toAxiosError } from '../utils'
 
 import OnCanceled from './onCanceled'
 
-const uniAppRequest: Method = (config, options) => {
+type UniRequestTask = ReturnType<Uni['request']>
+
+const uniAppRequest: Method = (config) => {
+  // uni.request 只把 string 和 ArrayBuffer 原样发出，其余走 data.toString()。
+  // FormData 会变成空 body，Blob 会变成 "[object Blob]"，二进制内容全部丢失。
+  // 上传请改用 axios.upload()，它走 uni.uploadFile。
+  const { data } = config
+  const unsupportedBody = (typeof FormData !== 'undefined' && data instanceof FormData)
+    || (typeof Blob !== 'undefined' && data instanceof Blob)
+  if (unsupportedBody) {
+    return Promise.reject(new AxiosError(
+      'uni.request cannot send FormData or Blob; use axios.upload() instead',
+      AxiosError.ERR_NOT_SUPPORT,
+      config as InternalAxiosRequestConfig,
+    ))
+  }
+
   return new Promise((resolve, reject) => {
-    const requestOptions = resolveUniAppRequestOptions(config, options)
+    const requestOptions = resolveUniAppRequestOptions(config)
     const responseConfig = config as InternalAxiosRequestConfig
     responseConfig.headers = new AxiosHeaders(requestOptions.header)
 
     const onCanceled = new OnCanceled(config)
     // task 设为 null 表示请求已被取消或已完成，后续回调不再处理
-    let task: UniApp.RequestTask | null = uni.request({
+    let task: UniRequestTask | null = uni.request({
       ...requestOptions,
+      // uni 只认大写 HTTP 方法；download/upload 是自定义方法名，不走这里
+      method: config.method?.toUpperCase() as UniNetworkRequestWithoutCallback['method'],
+      data,
       success(result) {
         if (!task)
           return
@@ -35,7 +54,7 @@ const uniAppRequest: Method = (config, options) => {
           data: result.data,
           headers,
           status: result.statusCode,
-          statusText: result.errMsg ?? 'OK',
+          statusText: readUniResult(result).errMsg || 'OK',
           request: task,
           cookies: result.cookies,
         }
@@ -47,8 +66,8 @@ const uniAppRequest: Method = (config, options) => {
           return
 
         // uni-app 的 fail 回调通过 errMsg 区分错误类型，将其映射为 axios 标准错误码
-        const failResult = (error ?? {}) as any
-        const { errMsg = '' } = failResult
+        const failResult = readUniResult(error)
+        const { errMsg } = failResult
 
         // uni-app 把 HTTP 错误状态也走 fail 回调：该回调没有成功响应，这里补出
         // response 交给 settle，消息、错误码和 validateStatus 行为与成功路径一致。
@@ -64,25 +83,18 @@ const uniAppRequest: Method = (config, options) => {
             request: task,
           })
         }
-        else if (errMsg === 'request:fail timeout') {
-          reject(new AxiosError(errMsg, AxiosError.ETIMEDOUT, responseConfig, task))
-        }
-        else if (errMsg === 'request:fail') {
-          reject(new AxiosError(errMsg, AxiosError.ERR_NETWORK, responseConfig, task))
-        }
         else {
-          // 未知的 fail 不伪造 error.response：axios 只在服务端真的响应过时提供它
-          reject(new AxiosError(errMsg, undefined, responseConfig, task))
+          // 未知的 fail 不伪造 error.response：axios 只在服务端真的响应过时才提供它
+          reject(toAxiosError(failResult, 'request', responseConfig, task))
         }
         task = null
       },
       complete() {
-        onCanceled.unsubscribe()
+        onCanceled.unsubscribeAll()
       },
     })
 
-    if (typeof config.onHeadersReceived === 'function')
-      task.onHeadersReceived(config.onHeadersReceived)
+    subscribeHeaders(task, config.onHeadersReceived)
 
     onCanceled.subscribe(task, reject)
   })

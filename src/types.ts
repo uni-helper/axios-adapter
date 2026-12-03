@@ -1,32 +1,16 @@
 import type { AxiosPromise, AxiosRequestConfig } from 'axios'
 
+// 预留的适配器选项。当前没有字段，保留类型只为公开签名稳定。
 export interface Options {}
 
 export interface UserOptions extends Partial<Options> {}
 
-export interface ResolvedOptions extends Options {}
+export type Method = (config: AxiosRequestConfig) => AxiosPromise
 
-export type MethodType = 'request' | 'download' | 'upload'
-
-export type Method = (
-  config: AxiosRequestConfig,
-  options: ResolvedOptions,
-) => AxiosPromise
-
+// 三种 uni 网络 API 的公共参数：url、header、超时等。
+// 取 `uni.request` 的实参类型，uni-app 与 uni-app x 都适用；
+// 上传/下载各自的 file、formData 等字段由对应方法补上。
 export type UniNetworkRequestWithoutCallback = Omit<
-  UniApp.RequestOptions,
+  Parameters<Uni['request']>[0],
   'success' | 'fail' | 'complete'
 >
-& Omit<UniApp.DownloadFileOption, 'success' | 'fail' | 'complete'>
-& Omit<UniApp.UploadFileOption, 'success' | 'fail' | 'complete'>
-
-/**
- * 序列化选项
- */
-export interface SerializeOptions {
-  /**
-   * 如果设置为 true，对象中的数组值将被连接成一个逗号分隔的字符串。
-   * @default false
-   */
-  asStrings?: boolean
-}

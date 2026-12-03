@@ -1,25 +1,24 @@
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import type { Method } from '../types'
 
-import { AxiosError, AxiosHeaders } from 'axios'
+import { AxiosHeaders } from 'axios'
 // @ts-expect-error ignore
 import settle from 'axios/unsafe/core/settle'
-import { progressEventReducer, resolveUniAppRequestOptions } from '../utils'
+import { progressEventReducer, readUniResult, resolveUniAppRequestOptions, subscribeHeaders, toAxiosError } from '../utils'
 
 import OnCanceled from './onCanceled'
 
-const uniAppDownload: Method = (config, options) => {
+type UniDownloadTask = ReturnType<Uni['downloadFile']>
+
+const uniAppDownload: Method = (config) => {
   return new Promise((resolve, reject) => {
-    const requestOptions = resolveUniAppRequestOptions(
-      config,
-      options,
-    )
+    const requestOptions = resolveUniAppRequestOptions(config)
     const responseConfig = config as InternalAxiosRequestConfig
     responseConfig.headers = new AxiosHeaders(requestOptions.header)
 
     const onCanceled = new OnCanceled(config)
     // task 设为 null 表示请求已被取消或已完成，后续回调不再处理
-    let task: UniApp.DownloadTask | null = uni.downloadFile({
+    let task: UniDownloadTask | null = uni.downloadFile({
       ...requestOptions,
       success(result) {
         if (!task)
@@ -31,7 +30,7 @@ const uniAppDownload: Method = (config, options) => {
           data: result.tempFilePath,
           headers: {},
           status: result.statusCode,
-          statusText: result.errMsg ?? 'OK',
+          statusText: readUniResult(result).errMsg || 'OK',
           request: task,
         }
         settle(resolve, reject, response)
@@ -41,32 +40,20 @@ const uniAppDownload: Method = (config, options) => {
         if (!task)
           return
 
-        const { errMsg = '' } = error ?? {}
-        if (errMsg === 'downloadFile:fail timeout') {
-          reject(new AxiosError(errMsg, AxiosError.ETIMEDOUT, responseConfig, task))
-        }
-        else if (errMsg === 'downloadFile:fail') {
-          reject(new AxiosError(errMsg, AxiosError.ERR_NETWORK, responseConfig, task))
-        }
-        else {
-          reject(new AxiosError(errMsg, undefined, responseConfig, task))
-        }
+        reject(toAxiosError(readUniResult(error), 'downloadFile', responseConfig, task))
         task = null
       },
       complete() {
-        onCanceled.unsubscribe()
+        onCanceled.unsubscribeAll()
       },
     })
 
-    // uni-app 使用 onProgressUpdate 而非浏览器的 ProgressEvent，需通过 reducer 适配
-    if (typeof config.onDownloadProgress === 'function') {
-      task.onProgressUpdate(
-        progressEventReducer(config.onDownloadProgress),
-      )
-    }
+    // uni-app 用 onProgressUpdate 而非浏览器的 ProgressEvent，需通过 reducer 适配。
+    // uni-app x 的 DownloadTask 没有这两个回调，只有 abort。
+    if (typeof config.onDownloadProgress === 'function' && typeof task.onProgressUpdate === 'function')
+      task.onProgressUpdate(progressEventReducer(config.onDownloadProgress))
 
-    if (typeof config.onHeadersReceived === 'function')
-      task.onHeadersReceived(config.onHeadersReceived)
+    subscribeHeaders(task, config.onHeadersReceived)
 
     onCanceled.subscribe(task, reject)
   })

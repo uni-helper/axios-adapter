@@ -1,21 +1,32 @@
-// 扩展 axios 类型定义，使 uni-app 专有参数（如 enableHttp2、enableQuic 等）
-// 可直接透传到 AxiosRequestConfig，无需用户自行声明。
-// 回调(success/fail/complete)由适配器内部处理，此处通过 Omit 排除。
+// 把 uni-app 的请求参数并入 AxiosRequestConfig，用户无需自行声明即可透传
+// enableHttp2、enableQuic 等平台参数。
+// 这里取 `uni.request` 的实参类型，而不是写死 UniApp 命名空间：uni-app x
+// (@dcloudio/uni-app-x) 不提供该命名空间，命名空间写法在其下直接编译失败。
+// 回调(success/fail/complete)与 header 由适配器自行处理，需排除。
+type UniRequestOptions = Omit<
+  Parameters<Uni['request']>[0],
+  'success' | 'fail' | 'complete' | 'header'
+>
+
+// onHeadersReceived 只存在于任务对象上，不属于请求参数，单独补入。
+type UniRequestTask = ReturnType<Uni['request']>
+
+// 上传/下载各自的专有参数（file、filePath、name、files），
+// 同样取实参类型以兼容 uni-app x。
+type UniUploadOptions = Omit<
+  Parameters<Uni['uploadFile']>[0],
+  'success' | 'fail' | 'complete' | 'header' | 'formData'
+>
+type UniDownloadOptions = Omit<
+  Parameters<Uni['downloadFile']>[0],
+  'success' | 'fail' | 'complete' | 'header'
+>
+
 declare module 'axios' {
-  export interface AxiosRequestConfig
-    extends Omit<
-      UniApp.RequestOptions,
-        'success' | 'fail' | 'complete' | 'header'
-    >,
-    Omit<
-      UniApp.UploadFileOption,
-        'success' | 'fail' | 'complete' | 'header' | 'formData'
-    >,
-    Omit<
-      UniApp.DownloadFileOption,
-        'success' | 'fail' | 'complete' | 'header'
-    >,
-    Partial<Pick<UniApp.RequestTask, 'onHeadersReceived'>> {}
+  export interface AxiosRequestConfig extends UniRequestOptions,
+    UniUploadOptions,
+    UniDownloadOptions,
+    Partial<Pick<UniRequestTask, 'onHeadersReceived'>> {}
 
   export interface AxiosResponse {
     cookies?: string[]

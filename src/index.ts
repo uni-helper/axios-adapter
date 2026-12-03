@@ -2,15 +2,14 @@ import type { AxiosAdapter, AxiosRequestConfig } from 'axios'
 import type { UserOptions } from './types'
 import { Axios } from 'axios'
 import { getUniAppMethod } from './methods'
-import { resolveOptions } from './utils'
 
 export * from './globalExtensions'
 
-// 创建适配器实例。同时在 Axios 原型上挂载 upload/download 方法，
-// 使所有 axios 实例均可直接调用 axios.upload() / axios.download()。
-// 注意：这是一个全局副作用，多次调用会重复挂载（方法逻辑相同，无实际影响）。
-export function createUniAppAxiosAdapter(userOptions: UserOptions = {}): AxiosAdapter {
-  const options = resolveOptions(userOptions)
+// 在 Axios 原型上挂载 upload/download，使所有 axios 实例都能调用
+// axios.upload() / axios.download()。这是模块级副作用，只执行一次：
+// 放在工厂里会在每个 axios.create({ adapter }) 时重复写原型。
+// 注意：小程序运行时把打包结果放同一个词法作用域，故用 uniApp 前缀命名。
+function mountUploadDownload(): void {
   Axios.prototype.download = function (url, config) {
     return this.request({
       url,
@@ -26,9 +25,12 @@ export function createUniAppAxiosAdapter(userOptions: UserOptions = {}): AxiosAd
       ...config,
     })
   }
-  const uniappAdapter: AxiosAdapter = (config: AxiosRequestConfig) => {
-    const method = getUniAppMethod(config)
-    return method(config, options)
-  }
-  return uniappAdapter
+}
+
+mountUploadDownload()
+
+// 创建适配器实例。options 当前无字段，保留入参只为公开签名稳定；
+// 真正生效的配置都在请求 config 上。
+export function createUniAppAxiosAdapter(_userOptions: UserOptions = {}): AxiosAdapter {
+  return (config: AxiosRequestConfig) => getUniAppMethod(config)(config)
 }
