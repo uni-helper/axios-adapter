@@ -2,19 +2,7 @@
   "name": "@uni-helper/axios-adapter",
   "type": "module",
   "version": "1.21.0",
-  "packageManager": "pnpm@12.15.0",
-  "devEngines": {
-    "runtime": {
-      "name": "node",
-      "version": "26",
-      "onFail": "warn"
-    },
-    "packageManager": {
-      "name": "pnpm",
-      "version": "12.15.0",
-      "onFail": "warn"
-    }
-  },
+  "packageManager": "pnpm@12.25.1",
   "description": "The Axios adapter for uniapp",
   "author": {
     "name": "kejunmao",
@@ -100,6 +88,7 @@
   "devDependencies": {
     "@antfu/eslint-config": "catalog:",
     "@dcloudio/types": "catalog:",
+    "@dcloudio/uni-app-x": "catalog:",
     "@types/node": "catalog:",
     "axios": "catalog:",
     "bumpp": "catalog:",

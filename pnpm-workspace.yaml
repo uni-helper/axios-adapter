@@ -1,5 +1,5 @@
 minimumReleaseAgeExclude:
-  - axios@1.21.0
+  - axios@1.22.0
 
 trustPolicy: off
 shellEmulator: true
@@ -22,6 +22,7 @@ catalog:
   '@dcloudio/types': ^3.4.32
   '@dcloudio/uni-app': 3.0.0-5020420260813003
   '@dcloudio/uni-app-plus': 3.0.0-5020420260813003
+  '@dcloudio/uni-app-x': ^0.7.140
   '@dcloudio/uni-automator': 3.0.0-5020420260813003
   '@dcloudio/uni-cli-shared': 3.0.0-5020420260813003
   '@dcloudio/uni-components': 3.0.0-5020420260813003
@@ -36,16 +37,16 @@ catalog:
   '@dcloudio/uni-quickapp-webview': 3.0.0-5020420260813003
   '@dcloudio/uni-stacktracey': 3.0.0-5020420260813003
   '@dcloudio/vite-plugin-uni': 3.0.0-5020420260813003
-  '@types/node': ^26.6.5
+  '@types/node': ^26.6.11
   '@vueuse/core': ^10.11.1
   '@vueuse/integrations': ^10.11.1
   '@vueuse/shared': ^10.11.1
-  axios: ^1.21.0
+  axios: ^1.22.0
   bumpp: ^12.3.0
-  eslint: ^10.13.0
+  eslint: ^10.16.0
   local-pkg: ^1.2.1
-  msw: ^3.0.3
-  tsdown: ^0.23.2
+  msw: ^3.0.8
+  tsdown: ^0.23.7
   typescript: ^6.0.3
   unplugin: ^2.3.11
   vite: ^5.4.21
