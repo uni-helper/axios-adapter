@@ -174,4 +174,140 @@ describe('axios instance with UniApp adapter', () => {
 
     expect(onProgressUpdate).toHaveBeenCalledOnce()
   })
+
+  it('defaults an absent method to undefined and lets uni apply GET', async () => {
+    // axios 的默认方法在 config 里可能缺失，resolve 只做大写转换，不补默认值，
+    // 由 uni 按自己的规则处理（此前适配器显式写 'GET'，行为不变）。
+    await instance.get('/get')
+    const sent = vi.mocked(uni.request).mock.calls.at(-1)![0]
+    expect(sent.method).toBe('GET')
+  })
+
+  it('does not send the custom upload/download method names to uni', async () => {
+    // 'upload'/'download' 是适配器自定义的方法名，不是 HTTP 方法。
+    // uni.uploadFile / uni.downloadFile 没有 method 字段，传过去只是噪音。
+    vi.mocked(uni.downloadFile).mockImplementationOnce(((options: UniApp.DownloadFileOption) => {
+      setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', tempFilePath: 'tmp' }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.DownloadTask
+    }) as unknown as typeof uni.downloadFile)
+
+    await instance.download('https://example.com/download')
+
+    const sent = vi.mocked(uni.downloadFile).mock.calls.at(-1)![0]
+    expect(sent).not.toHaveProperty('method')
+  })
+
+  it('maps a FormData body to uni file and formData fields', async () => {
+    // uni.uploadFile 不认识 axios 的 FormData：文件要放 file，普通字段要放 formData。
+    // 修复前这两项都没有传，H5 端会以 "file error" 失败。
+    vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
+      setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', data: 'ok' }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.UploadTask
+    }) as unknown as typeof uni.uploadFile)
+
+    const form = new FormData()
+    const file = new File(['hi'], 'a.txt')
+    form.append('file', file)
+    form.append('tag', 'v1')
+
+    await instance.upload('https://example.com/upload', form)
+
+    const sent = vi.mocked(uni.uploadFile).mock.calls.at(-1)![0]
+    // uni-h5 只认 files/filePath；只传 file 会以 "file error" 失败
+    expect(sent.files).toEqual([
+      { name: 'file', file },
+    ])
+    expect(sent.formData).toEqual({ tag: 'v1' })
+  })
+
+  it('uses a File body directly as the upload file', async () => {
+    vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
+      setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', data: 'ok' }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.UploadTask
+    }) as unknown as typeof uni.uploadFile)
+
+    const file = new File(['hi'], 'a.txt')
+    await instance.upload('https://example.com/upload', file)
+
+    const sent = vi.mocked(uni.uploadFile).mock.calls.at(-1)![0]
+    expect(sent.files).toEqual([
+      { name: undefined, file },
+    ])
+    expect(sent.formData).toEqual({})
+  })
+
+  it('keeps every file when FormData has more than one', async () => {
+    // 旧实现用单个 file 变量，后一个覆盖前一个，多文件静默丢数据。
+    vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
+      setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', data: 'ok' }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.UploadTask
+    }) as unknown as typeof uni.uploadFile)
+
+    const form = new FormData()
+    form.append('first', new File(['1'], 'a.txt'))
+    form.append('second', new File(['2'], 'b.txt'))
+    form.append('tag', 'v1')
+    await instance.upload('https://example.com/upload', form)
+
+    const sent = vi.mocked(uni.uploadFile).mock.calls.at(-1)![0]
+    expect(sent.files?.map(f => f.name)).toEqual(['first', 'second'])
+    expect(sent.formData).toEqual({ tag: 'v1' })
+  })
+
+  it('rejects a Blob body on the uni.request path instead of sending "[object Blob]"', async () => {
+    // uni.request 只原样发送 string 与 ArrayBuffer，Blob 会变成 "[object Blob]"
+    const error = await instance.post('/post', new Blob(['abc'])).catch(e => e)
+
+    expect(error.isAxiosError).toBe(true)
+    expect(error.code).toBe('ERR_NOT_SUPPORT')
+  })
+
+  it('rejects FormData on the uni.request path instead of sending an empty body', async () => {
+    // uni.request 按 Content-Type 手工拼 body，multipart 会退化成空串，
+    // 服务端拿不到任何字段。适配器应明确报错，引导调用方改用 upload。
+    const form = new FormData()
+    form.append('file', new Blob(['x']), 'a.txt')
+
+    const error = await instance.post('/post', form).catch(e => e)
+
+    expect(error.isAxiosError).toBe(true)
+    expect(error.code).toBe('ERR_NOT_SUPPORT')
+    expect(uni.request).not.toHaveBeenCalled()
+  })
+
+  it('sends an empty url instead of undefined when neither url nor params exist', async () => {
+    // buildURL 对空地址返回 undefined；uni 在缺少地址时会拒绝请求，故回退为空串。
+    // 这里必须用不带 baseURL 的实例，否则地址会由 baseURL 补全。
+    const bareInstance = axios.create({ adapter })
+    mockRequestFail({ errMsg: 'request:fail' })
+
+    await bareInstance.get('').catch(() => {})
+
+    const sent = vi.mocked(uni.request).mock.calls.at(-1)![0]
+    expect(sent.url).toBe('')
+  })
 })
