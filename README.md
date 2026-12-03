@@ -65,13 +65,25 @@
 | --------- | --------------- | ------------------- | ------------------ | ------ | --- | ---- | ------- | --------- |
 | √         | √               | √                   | √                  | √      | √   | √    | √       | √         |
 
+### 适配 uni-app x
+
+本适配器已适配 uni-app x（`@dcloudio/uni-app-x`）。`uni.request`、`uni.uploadFile`、`uni.downloadFile` 在 uni-app x 中同名同参，适配器直接调用这些 API。
+
+类型增强同样可用：`AxiosRequestConfig` 的扩展取自 `uni.request` 的实参类型，因此 uni-app 与 uni-app x 两套类型包都能编译，无需切换配置。
+
+uni-app x 与 uni-app 的差异需要在业务侧注意：
+
+- `data` 的类型受限。app-android 只接受 `UTSJSONObject` 或 `string`（4.51 起支持 `ArrayBuffer`），app-ios 从 4.61 起支持 `ArrayBuffer`。axios 默认会把普通对象序列化成 JSON 字符串并设 `Content-Type: application/json`，适配器原样透传，因此默认配置即可满足。只有关闭 `transformRequest` 直接传对象时才会违反该限制。
+- 上传在 App 端需要文件路径。uni-app x 没有浏览器 `File` 对象，请通过 `filePath` 传入本地路径，不要依赖 `FormData`。
+- 各平台的 `errMsg`、`errCode` 取值可能不同。适配器只映射已确认的取值，其余原样保留为 `AxiosError.message`。
+
 ## 安装
 
 ```bash
 pnpm i @uni-helper/axios-adapter axios
 ```
 
-适配器与 axios 的版本需要保持主版本号和次版本号一致。当前适配器版本为 `1.21.0`，推荐搭配 `axios@^1.21.0` 使用。
+适配器与 axios 的版本需要保持主版本号和次版本号一致。当前适配器版本为 `1.22.0`，推荐搭配 `axios@^1.22.0` 使用。
 
 ## 快速开始
 
@@ -84,7 +96,7 @@ axios.defaults.adapter = createUniAppAxiosAdapter()
 
 配置完成后，即可像往常一样使用 `axios.get`、`axios.post` 等方法发起请求。
 
-`uni.request` 本身没有默认超时，适配器设置了 60 秒的默认超时，可通过 `config.timeout` 覆盖。
+`uni.request` 本身没有默认超时，适配器设置了 60 秒的默认超时，可通过 `config.timeout` 覆盖。`timeout: 0` 保持 axios 的语义，表示不超时。
 
 ## 使用
 
@@ -160,19 +172,27 @@ axios.request({
   method: 'download',
 })
 
-// 上传
+// 上传：FormData 里的文件字段用作文件，其余字段用作表单字段
+const form = new FormData()
+form.append('file', new File([
+  new Blob()
+], 'fake file'))
+form.append('tag', 'v1')
+axios.upload('/', form)
+
+// 也可以直接传 File/Blob，等同于一个名为 file 的文件字段
 axios.upload('/', new File([
   new Blob()
 ], 'fake file'))
-// or
-axios.request({
-  url: '/',
-  method: 'upload',
-  data: new File([
-    new Blob()
-  ], 'fake file'),
+
+// 小程序和 App 用文件路径，不传 FormData
+axios.upload('/upload', undefined, {
+  filePath: '/tmp/fake-file',
+  name: 'file',
 })
 ```
+
+适配器会把 `data` 拆成 `uni.uploadFile` 认识的 `files` 和 `formData`。H5 端只用 `files` 或 `filePath`；只传 `file` 会以 `file error` 失败，因此适配器始终传 `files`。
 
 ### 监听进度和响应头
 
@@ -223,11 +243,14 @@ export default {
 创建适配器实例，可直接赋值给 `axios.defaults.adapter` 或 `axios.create({ adapter })`。调用时会在 `Axios` 原型上挂载 `upload` 和 `download` 方法，对所有 axios 实例全局生效。
 
 - `options`：可选配置对象，当前版本暂无可配置字段，仅作预留。
+- 调用会同时在 `Axios.prototype` 上挂载 `upload` / `download`，这是模块级副作用，只执行一次。
 - 返回值：标准的 `AxiosAdapter` 函数。
 
 ### `axios.upload<T = any, D = any, P = any>(url: string, data?: D, config?: AxiosRequestConfig<D, P>): Promise<AxiosResponse<T, D, {}, P>>`
 
-以 `uni.uploadFile` 发送上传请求，`data` 通常为 `FormData` 实例。
+以 `uni.uploadFile` 发送上传请求。`data` 可以是 `FormData`（文件字段 + 普通字段）、`File`/`Blob`，或 JSON 字符串。`FormData` 里的多个文件字段会全部保留。小程序和 App 需通过 `config.filePath` 传文件路径。
+
+`uni.request` 只能原样发送字符串和 `ArrayBuffer`。用 `axios.post` 传 `FormData` 或 `Blob` 会以 `ERR_NOT_SUPPORT` 拒绝，请改用 `axios.upload`。
 
 ### `axios.download<T = any, D = any, P = any>(url: string, config?: AxiosRequestConfig<D, P>): Promise<AxiosResponse<T, D, {}, P>>`
 

@@ -4,10 +4,10 @@ Axios adapter for uni-app — wraps `uni.request`, `uni.downloadFile`, `uni.uplo
 
 ## Project
 
-- **Language/runtime:** TypeScript (`target: esnext`, `strict`). Dev pins Node 26 via `.node-version` and `devEngines.runtime`; no `engines` field is published, so consumers face no enforced Node floor (CONTRIBUTING names 26 as the dev minimum).
-- **Toolchain:** tsdown (build), vitest (test), MSW (mock), @antfu/eslint-config (lint), pnpm 12.15.0 (pinned via `packageManager`, enforced via `devEngines.packageManager`).
+- **Language/runtime:** TypeScript (`target: esnext`, `strict`). Dev pins Node 26 via `.node-version`; no `engines` field is published, so consumers face no enforced Node floor (CONTRIBUTING names 26 as the dev minimum).
+- **Toolchain:** tsdown (build), vitest (test), MSW (mock), @antfu/eslint-config (lint), pnpm 12.25.1 (pinned via `packageManager`).
 - **Package:** `@uni-helper/axios-adapter` — three entry points (`.` / `./vite` / `./webpack`), each shipped dual ESM + CJS with bundled `.d.ts`.
-- **Peer deps:** `axios ^1.21.0` (catalog), `vite ^5.0.0`.
+- **Peer deps:** `axios ^1.21.1 || ^1.22.0`, `vite ^5.0.0`. The catalog pins `axios ^1.21.1` because 1.22.0 is not on the registry yet.
 - **Workspace:** pnpm workspace with `playground/` as the only member; versions centralized via `catalog:` in `pnpm-workspace.yaml`.
 
 ## Commands
@@ -16,7 +16,8 @@ Axios adapter for uni-app — wraps `uni.request`, `uni.downloadFile`, `uni.uplo
 pnpm build                  # tsdown → dist/ (ESM + CJS + dts)
 pnpm dev                    # tsdown --watch
 pnpm test                   # vitest
-pnpm typecheck              # tsc --noEmit
+pnpm typecheck              # tsc --noEmit (@dcloudio/types)
+pnpm typecheck:uni-app-x    # same sources under @dcloudio/uni-app-x types
 pnpm lint                   # eslint .
 pnpm lint:fix               # eslint . --fix
 pnpm dev:play:h5            # pnpm -C playground run dev:h5
@@ -29,15 +30,15 @@ pnpm build:play:mp-weixin   # pnpm -C playground run build:mp-weixin
 
 | Module | Role |
 |---|---|
-| `src/index.ts` | Entry — exports `createUniAppAxiosAdapter()`, mounts `upload`/`download` on `Axios.prototype` (global side effect; repeat calls re-mount identical methods, harmless) |
-| `src/methods/index.ts` | `getUniAppMethod()` routes by `getMethodType()` → `uniAppRequest` / `uniAppDownload` / `uniAppUpload` |
-| `src/methods/request.ts` | `uni.request` handler — merges DingTalk-Android array headers, maps timeout/network `errMsg` to AxiosError codes, routes the http-status `errMsg` through `settle` so `validateStatus` applies, passes `cookies` through |
+| `src/index.ts` | Entry — exports `createUniAppAxiosAdapter()`, mounts `upload`/`download` on `Axios.prototype` once at module load |
+| `src/methods/index.ts` | `getUniAppMethod()` routes by `config.method` → `uniAppRequest` / `uniAppDownload` / `uniAppUpload` |
+| `src/methods/request.ts` | `uni.request` handler — rejects `FormData`/`Blob` bodies (uni cannot send them), merges DingTalk-Android array headers, maps `request:fail timeout` to `ETIMEDOUT` and other `request:fail*` to `ERR_NETWORK`, routes the http-status `errMsg` through `settle` so `validateStatus` applies, passes `cookies` through |
 | `src/methods/download.ts` | `uni.downloadFile` handler — `response.data` is `tempFilePath`, response `headers` is `{}`, `onDownloadProgress` adapted via `progressEventReducer` |
-| `src/methods/upload.ts` | `uni.uploadFile` handler — response `headers` is `{}`, `onUploadProgress` adapted via `progressEventReducer` |
-| `src/methods/onCanceled.ts` | CancelToken + AbortController wiring |
-| `src/utils.ts` | `getMethodType`, `resolveOptions`, `resolveUniAppRequestOptions` (config → uni params; 60s default timeout, Basic Auth header honoring `transitional.encodeBasicAuthUsername`, JSON-string `data` parsed into `formData`), `serializeObject`, `progressEventReducer` (upload uses `totalBytesSent`, download uses `totalBytesWritten`) |
-| `src/types.ts` | Public types: `Options`, `UserOptions`, `ResolvedOptions`, `MethodType`, `Method`, `SerializeOptions`, `UniNetworkRequestWithoutCallback` |
-| `src/globalExtensions.ts` | Module augmentation on `axios` — extends `AxiosRequestConfig` with uni-app options, adds `upload`/`download` to `Axios` |
+| `src/methods/upload.ts` | `uni.uploadFile` handler — maps `config.data` (`FormData`/`File`/`Blob`/JSON string) into uni `files` + `formData`, response `headers` is `{}`, `onUploadProgress` adapted via `progressEventReducer` |
+| `src/methods/onCanceled.ts` | CancelToken + AbortController wiring — never classifies by `instanceof Event`, because mini-program runtimes have no `Event` constructor |
+| `src/utils.ts` | `resolveUniAppRequestOptions` (config → shared uni params: whitelisted uni options, 60s default timeout, uppercased `method`, Basic Auth header honoring `transitional.encodeBasicAuthUsername`, empty-string `url` fallback), `readUniResult` (narrows the platform-specific callback payload: errMsg/statusCode/data/header), `toAxiosError` (the one `*:fail` → AxiosError mapping all three methods share), `subscribeHeaders` (guards `onHeadersReceived`, absent in uni-app x), `progressEventReducer` (upload uses `totalBytesSent`, download uses `totalBytesWritten`) |
+| `src/types.ts` | Public types: `Options`, `UserOptions`, `Method`, `UniNetworkRequestWithoutCallback` |
+| `src/globalExtensions.ts` | Module augmentation on `axios` — extends `AxiosRequestConfig` from `Parameters<Uni['request']>[0]` (works for both `@dcloudio/types` and `@dcloudio/uni-app-x`; never reference the `UniApp` namespace, which uni-app x lacks), adds `upload`/`download` to `Axios` |
 | `src/unplugin.ts` | Build plugin (unplugin) — see below |
 | `src/vite.ts` / `src/webpack.ts` | Thin re-exports of `unplugin.vite` / `unplugin.webpack` |
 
@@ -59,4 +60,4 @@ Active only when `process.env.UNI_PLATFORM` includes `mp` (mini-program builds).
 - **Imports:** `// @ts-expect-error ignore` guards axios's undocumented internal modules (`axios/unsafe/...`).
 - **Branches:** `feat/xxx`, `fix/xxx`, `docs/xxx`; Conventional Commits format.
 - **Top-level names:** every module-level declaration ends up as a top-level binding in the published bundle, and mini-program runtimes load the app's scripts into one shared lexical scope. Name such bindings with the `uniApp` prefix (`uniAppUpload`, `getUniAppMethod`) instead of bare words like `upload` / `request` / `forEach`, or an app's own top-level `const upload` makes the dev build fail with "Identifier 'upload' has already been declared".
-- **Versioning:** Keep major.minor in sync with axios (adapter 1.21.x ↔ axios ^1.21.0).
+- **Versioning:** Keep major.minor in sync with axios (adapter 1.22.x ↔ axios ^1.22.0).

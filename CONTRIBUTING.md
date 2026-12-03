@@ -4,8 +4,8 @@
 
 ## 前置条件
 
-- Node.js 26（项目通过 `.node-version` 和 `devEngines.runtime` 声明）
-- pnpm 12（项目已通过 `packageManager` 和 `devEngines.packageManager` 固定版本）
+- Node.js 26（项目通过 `.node-version` 声明）
+- pnpm 12（项目已通过 `packageManager` 固定版本）
 - Git（用于克隆与版本管理）
 
 ## 仓库结构
@@ -15,7 +15,7 @@ axios-adapter/
 ├── src/                   # 适配器核心代码
 │   ├── index.ts           # createUniAppAxiosAdapter 入口，挂载 upload/download
 │   ├── globalExtensions.ts# Axios 类型扩展，补充 uni-app 请求参数与 upload/download 方法
-│   ├── types.ts           # 公共类型定义（UserOptions、MethodType 等）
+│   ├── types.ts           # 公共类型定义（UserOptions、Method 等）
 │   ├── utils.ts           # 请求序列化、进度事件处理等工具函数
 │   ├── unplugin.ts        # 构建插件，为小程序环境注入 FormData/Blob polyfill
 │   ├── vite.ts            # Vite 插件导出
