@@ -1,7 +1,7 @@
 {
   "name": "@uni-helper/axios-adapter",
   "type": "module",
-  "version": "1.22.0",
+  "version": "1.22.1",
   "packageManager": "pnpm@12.25.1",
   "description": "The Axios adapter for uniapp",
   "author": {
