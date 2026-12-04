@@ -88,8 +88,9 @@ pnpm run lint:fix
 3. **工具函数 (`src/utils.ts`)**
    - 解析请求头、序列化参数、计算上传/下载进度。
 4. **类型扩展 (`src/globalExtensions.ts`)**
-   - 扩展 `AxiosRequestConfig`，支持 uni-app 的 `enableCache`、`enableHttp2` 等配置。
+   - 扩展 `AxiosRequestConfig`，支持 uni-app 的 `enableCache`、`enableHttp2` 等配置。类型取自 `uni.request` 的实参类型，随安装的 uni 类型包变化。
    - 扩展 `Axios` 类型，补充 `upload`、`download` 方法签名。
+   - 支持范围：uni-app 与 uni-app x 蒸汽模式（TypeScript/JavaScript）。不支持 uni-app x 的 VDOM 模式与 UTS。
 5. **构建插件 (`src/unplugin.ts`)**
    - 使用 [unplugin](https://unplugin.unjs.io/) 提供 Vite/Webpack 插件。
    - 在小程序环境下自动注入 `miniprogram-formdata`、`miniprogram-blob` polyfill。

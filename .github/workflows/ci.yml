@@ -50,9 +50,6 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
-      - name: Typecheck uni-app x
-        run: pnpm run typecheck:uni-app-x
-
       - name: Build Playground h5
         run: pnpm run build:play:h5
 
