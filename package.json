@@ -24,7 +24,10 @@
     "uni-app",
     "axiosAdapter"
   ],
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/index.js",
+    "./dist/index.cjs"
+  ],
   "exports": {
     ".": {
       "import": {
@@ -75,12 +78,16 @@
     "prepublishOnly": "pnpm build",
     "release": "bumpp",
     "test": "vitest",
-    "typecheck": "tsc --noEmit",
-    "typecheck:uni-app-x": "node scripts/check-uni-app-x.ts"
+    "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
     "axios": "catalog:",
     "vite": "^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
   },
   "dependencies": {
     "local-pkg": "catalog:",
@@ -89,7 +96,6 @@
   "devDependencies": {
     "@antfu/eslint-config": "catalog:",
     "@dcloudio/types": "catalog:",
-    "@dcloudio/uni-app-x": "catalog:",
     "@types/node": "catalog:",
     "axios": "catalog:",
     "bumpp": "catalog:",

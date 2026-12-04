@@ -2,9 +2,9 @@ import process from 'node:process'
 import { isPackageExists } from 'local-pkg'
 import { createUnplugin } from 'unplugin'
 
-// 构建插件：仅在小程序（mp-*）环境下生效，解决小程序缺少 FormData/Blob 的问题。
-// 策略：在构建时替换 axios 内部的 FormData/Blob 引用为小程序 polyfill 或空实现，
-// 同时将 form-data 库中的 `window` 替换为 `globalThis`（小程序无 window 对象）。
+// 构建插件：只在小程序（mp-*）环境生效，补上小程序缺少的 FormData/Blob。
+// 做法：构建时替换 axios 内部的 FormData/Blob 引用，换成小程序 polyfill 或空实现。
+// 同时把 form-data 库里的 `window` 换成 `globalThis`（小程序没有 window）。
 export const unplugin = createUnplugin(() => {
   const hasFormDataPolyfill = isPackageExists('miniprogram-formdata')
   const hasBlobPolyfill = isPackageExists('miniprogram-blob')
@@ -13,13 +13,13 @@ export const unplugin = createUnplugin(() => {
     enforce: 'pre',
     transform(code, id) {
       if (process.env.UNI_PLATFORM?.includes('mp')) {
-        // form-data 库在 browser.js 中引用 window，小程序环境下需替换为 globalThis
+        // form-data 库在 browser.js 中引用 window。小程序环境要换成 globalThis。
         if (id.includes('/form-data/lib/browser.js')) {
           return {
             code: code.replace('window', 'globalThis'),
           }
         }
-        // 替换 axios 内部的 FormData 引用：有 polyfill 则用之，否则提供空 class
+        // 替换 axios 内部的 FormData 引用：有 polyfill 就用它，否则给空 class。
         if (id.includes('/axios/lib/platform/browser/classes/FormData.js')) {
           return {
             code: `${
@@ -29,7 +29,7 @@ export const unplugin = createUnplugin(() => {
             }\nexport default FormData;`,
           }
         }
-        // 替换 axios 内部的 Blob 引用：有 polyfill 则用之，否则提供空 class
+        // 替换 axios 内部的 Blob 引用：有 polyfill 就用它，否则给空 class。
         if (id.includes('/axios/lib/platform/browser/classes/Blob.js')) {
           return {
             code: `${

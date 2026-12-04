@@ -1,4 +1,5 @@
 import type { AxiosPromise } from 'axios'
+import type { UserOptions } from '../src'
 import axios from 'axios'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { createUniAppAxiosAdapter } from '../src'
@@ -13,6 +14,14 @@ const instance = axios.create({
 })
 
 describe('upload/download type contract', () => {
+  it('exports the adapter options type', () => {
+    // 参数类型必须可引用，否则使用者无法复用或扩展它。
+    const options: UserOptions = {}
+    expect(options).toEqual({})
+    expectTypeOf<Parameters<typeof createUniAppAxiosAdapter>[0]>()
+      .toEqualTypeOf<UserOptions | undefined>()
+  })
+
   it('download<T> resolves AxiosPromise<T>', async () => {
     const promise = instance.download<{ filePath: string }>('https://example.com/download')
     expectTypeOf(promise).toEqualTypeOf<AxiosPromise<{ filePath: string }>>()

@@ -22,7 +22,6 @@ catalog:
   '@dcloudio/types': ^3.4.32
   '@dcloudio/uni-app': 3.0.0-5030420261029002
   '@dcloudio/uni-app-plus': 3.0.0-5030420261029002
-  '@dcloudio/uni-app-x': ^0.7.140
   '@dcloudio/uni-automator': 3.0.0-5030420261029002
   '@dcloudio/uni-cli-shared': 3.0.0-5030420261029002
   '@dcloudio/uni-components': 3.0.0-5030420261029002

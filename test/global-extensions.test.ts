@@ -5,11 +5,8 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import { createUniAppAxiosAdapter } from '../src'
 
 // 锁定 globalExtensions.ts 的公开类型契约。
-// 这份测试必须在两套类型包下都能通过：
-//   pnpm typecheck                       → @dcloudio/types（uni-app）
-//   pnpm typecheck:uni-app-x             → @dcloudio/uni-app-x（uni-app x）
-// 所以这里只引用 `Uni['request']` 的上层 API（two 套包都提供），
-// 绝不出现 `UniApp.*` 命名空间——uni-app x 不提供它。
+// pnpm typecheck（tsc --noEmit）覆盖本文件。
+// 只引用 `Uni['request']` 的上层 API，类型增强才能随 uni 类型包变化。
 describe('axiosRequestConfig uni extension', () => {
   it('accepts uni-native request options', () => {
     const config: AxiosRequestConfig = {
@@ -47,6 +44,23 @@ describe('axiosRequestConfig uni extension', () => {
   it('adds cookies to AxiosResponse', () => {
     expectTypeOf<AxiosResponse['cookies']>().toEqualTypeOf<string[] | undefined>()
     expect(new AxiosError('x').isAxiosError).toBe(true)
+  })
+
+  it('types onHeadersReceived as the task listener', () => {
+    // 该配置项是回调本身，不是任务对象上的注册方法。
+    expectTypeOf<NonNullable<AxiosRequestConfig['onHeadersReceived']>>()
+      .toEqualTypeOf<Parameters<UniNamespace.RequestTask['onHeadersReceived']>[0]>()
+  })
+
+  it('accepts the documented onHeadersReceived method', () => {
+    // README 的示例读 result.header。strict 下不能报隐式 any。
+    const config: AxiosRequestConfig = {
+      url: '/api',
+      onHeadersReceived(result) {
+        expectTypeOf(result).toBeAny()
+      },
+    }
+    expect(config.url).toBe('/api')
   })
 })
 

@@ -310,4 +310,67 @@ describe('axios instance with UniApp adapter', () => {
     const sent = vi.mocked(uni.request).mock.calls.at(-1)![0]
     expect(sent.url).toBe('')
   })
+
+  it('passes config.files to uni.uploadFile', async () => {
+    await instance.upload('https://example.com/upload', undefined, {
+      files: [
+        { name: 'f', uri: '/tmp/x' },
+      ],
+    })
+
+    const sent = vi.mocked(uni.uploadFile).mock.calls.at(-1)![0]
+    expect(sent.files).toEqual([
+      { name: 'f', uri: '/tmp/x' },
+    ])
+  })
+
+  it('treats config.file as the upload file', async () => {
+    const file = new File(['hi'], 'a.txt')
+    await instance.upload('https://example.com/upload', undefined, { file })
+
+    const sent = vi.mocked(uni.uploadFile).mock.calls.at(-1)![0]
+    expect(sent.files).toEqual([
+      { name: undefined, file },
+    ])
+  })
+
+  it('passes config.filePath to uni.uploadFile', async () => {
+    await instance.upload('https://example.com/upload', undefined, { filePath: '/tmp/f' })
+
+    const sent = vi.mocked(uni.uploadFile).mock.calls.at(-1)![0]
+    expect(sent.filePath).toBe('/tmp/f')
+    expect(sent.files).toBeUndefined()
+  })
+
+  it('calls the config onHeadersReceived listener with the response headers', async () => {
+    // uni 的任务对象提供 onHeadersReceived。适配器要把用户回调交给它。
+    const listener = vi.fn()
+    const onHeadersReceived = vi.fn((callback: (result: unknown) => void) => {
+      callback({
+        header: { 'x-a': '1' },
+        statusCode: 200,
+      })
+    })
+    vi.mocked(uni.request).mockImplementationOnce(((options: UniApp.RequestOptions) => {
+      setTimeout(() => options.success?.({
+        statusCode: 200,
+        data: 'ok',
+        header: {},
+        errMsg: 'request:ok',
+        cookies: [],
+      }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived,
+      } as unknown as UniNamespace.RequestTask
+    }) as unknown as typeof uni.request)
+
+    await instance.get('/get', { onHeadersReceived: listener })
+
+    expect(listener).toHaveBeenCalledWith({
+      header: { 'x-a': '1' },
+      statusCode: 200,
+    })
+  })
 })

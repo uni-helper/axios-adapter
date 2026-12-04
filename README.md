@@ -17,7 +17,7 @@
   <a href="https://github.com/ModyQyW"><img src="https://img.shields.io/badge/Maintainer-ModyQyW-blue?style=for-the-badge" alt="Maintainer"></a>
 </p>
 
-适用于 Vue2 和 Vue3 的 [uni-app](https://uniapp.dcloud.net.cn/) [axios](https://github.com/axios/axios) 适配器。
+适用于 Vue2 和 Vue3 的 [uni-app](https://uniapp.dcloud.net.cn/) [axios](https://github.com/axios/axios) 适配器，同时支持 uni-app x 蒸汽模式。
 
 不想看文档？直接问 AI 🤖 <a href="https://deepwiki.com/uni-helper/axios-adapter"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
 
@@ -65,17 +65,23 @@
 | --------- | --------------- | ------------------- | ------------------ | ------ | --- | ---- | ------- | --------- |
 | √         | √               | √                   | √                  | √      | √   | √    | √       | √         |
 
-### 适配 uni-app x
+### 适配 uni-app x（蒸汽模式）
 
-本适配器已适配 uni-app x（`@dcloudio/uni-app-x`）。`uni.request`、`uni.uploadFile`、`uni.downloadFile` 在 uni-app x 中同名同参，适配器直接调用这些 API。
+本适配器支持 uni-app x 蒸汽模式（vapor）的 TypeScript/JavaScript 项目。VDOM 模式与 UTS 不在支持范围内。
 
-类型增强同样可用：`AxiosRequestConfig` 的扩展取自 `uni.request` 的实参类型，因此 uni-app 与 uni-app x 两套类型包都能编译，无需切换配置。
+蒸汽模式需要 HBuilderX 5.21 及更高版本（Android）、5.11 及更高版本（iOS）、5.0 及更高版本（鸿蒙）。
 
-uni-app x 与 uni-app 的差异需要在业务侧注意：
+`uni.request`、`uni.uploadFile`、`uni.downloadFile` 在蒸汽模式下同名同参，适配器直接调用这三个 API。详见 [uni-app x 文档](https://doc.dcloud.net.cn/uni-app-x/)。
 
-- `data` 的类型受限。app-android 只接受 `UTSJSONObject` 或 `string`（4.51 起支持 `ArrayBuffer`），app-ios 从 4.61 起支持 `ArrayBuffer`。axios 默认会把普通对象序列化成 JSON 字符串并设 `Content-Type: application/json`，适配器原样透传，因此默认配置即可满足。只有关闭 `transformRequest` 直接传对象时才会违反该限制。
-- 上传在 App 端需要文件路径。uni-app x 没有浏览器 `File` 对象，请通过 `filePath` 传入本地路径，不要依赖 `FormData`。
-- 各平台的 `errMsg`、`errCode` 取值可能不同。适配器只映射已确认的取值，其余原样保留为 `AxiosError.message`。
+类型增强照常可用。`AxiosRequestConfig` 的扩展取自 `uni.request` 的实参类型，随安装的 uni 类型包变化。
+
+在应用端使用上传功能时，请通过 `filePath` 传入本地文件路径。应用端没有浏览器 `File`/`Blob`，不能依赖 `FormData`。
+
+`onHeadersReceived` 只在运行时提供该回调时生效。应用端的上传、下载任务没有这个回调。
+
+`data` 的类型受平台限制：应用端只接受对象、字符串，4.51 起接受 `ArrayBuffer`。axios 默认把对象序列化为 JSON 字符串，默认配置即可满足。关闭 `transformRequest` 时请自行确认 `data` 类型。
+
+各平台的 `errMsg`、`errCode` 取值可能不同。适配器只映射已确认的取值，其余原样保留为 `AxiosError.message`。
 
 ## 安装
 
@@ -83,7 +89,7 @@ uni-app x 与 uni-app 的差异需要在业务侧注意：
 pnpm i @uni-helper/axios-adapter axios
 ```
 
-适配器与 axios 的版本需要保持主版本号和次版本号一致。当前适配器版本为 `1.22.0`，推荐搭配 `axios@^1.22.0` 使用。
+适配器与 axios 的版本需要保持主版本号和次版本号一致。当前适配器版本为 `1.22.1`，推荐搭配 `axios@^1.22.0` 使用。
 
 ## 快速开始
 
@@ -213,11 +219,11 @@ axios.upload('/upload', data, {
 })
 ```
 
-三种请求都支持 `onHeadersReceived`；`onDownloadProgress` 和 `onUploadProgress` 的事件格式与浏览器端 axios 一致（上传事件带 `upload: true`，下载事件带 `download: true`）。下载和上传响应的 `headers` 为空对象。
+三种请求都接受 `onHeadersReceived`。运行时提供该回调时才会触发：应用端的上传、下载任务会跳过它。`onDownloadProgress` 和 `onUploadProgress` 的事件格式与浏览器端 axios 一致（上传事件带 `upload: true`，下载事件带 `download: true`）。下载和上传响应的 `headers` 为空对象。
 
 ### 小程序
 
-自 axios 1.4.0 开始，axios 已对小程序环境做了部分兼容处理。如需在小程序中使用 `FormData` 和 `Blob`，仍需安装 polyfill 并启用构建插件：
+自 axios 1.4.0 开始，axios 已对小程序环境做了部分兼容处理。要让 axios 内部的 FormData/Blob 可用，请安装 polyfill 并启用构建插件：
 
 ```bash
 pnpm add miniprogram-formdata miniprogram-blob
@@ -234,21 +240,28 @@ export default {
 }
 ```
 
+插件只替换 axios 内部的 FormData/Blob 引用。适配器不依赖这两个类。
+
+小程序没有全局 FormData，上传接口也只接受文件路径：
+
+- 上传请传 `filePath`，不要传 FormData。
+- 用 `axios.post` 传 FormData 时，请求体不会变成 multipart。
+
 如果你使用的是 Vue CLI，改用 `@uni-helper/axios-adapter/webpack` 即可。
 
 ## API 参考
 
 ### `createUniAppAxiosAdapter(options?: UserOptions): AxiosAdapter`
 
-创建适配器实例，可直接赋值给 `axios.defaults.adapter` 或 `axios.create({ adapter })`。调用时会在 `Axios` 原型上挂载 `upload` 和 `download` 方法，对所有 axios 实例全局生效。
+创建适配器实例，可直接赋值给 `axios.defaults.adapter` 或 `axios.create({ adapter })`。导入本包时会在 `Axios` 原型上挂载 `upload` 和 `download` 方法，对所有 axios 实例全局生效。
 
-- `options`：可选配置对象，当前版本暂无可配置字段，仅作预留。
-- 调用会同时在 `Axios.prototype` 上挂载 `upload` / `download`，这是模块级副作用，只执行一次。
+- `options`：可选配置对象。当前版本没有可配置字段，仅作预留。
+- `upload`/`download` 在导入时挂载到 `Axios.prototype`。这是模块级副作用，只执行一次。
 - 返回值：标准的 `AxiosAdapter` 函数。
 
 ### `axios.upload<T = any, D = any, P = any>(url: string, data?: D, config?: AxiosRequestConfig<D, P>): Promise<AxiosResponse<T, D, {}, P>>`
 
-以 `uni.uploadFile` 发送上传请求。`data` 可以是 `FormData`（文件字段 + 普通字段）、`File`/`Blob`，或 JSON 字符串。`FormData` 里的多个文件字段会全部保留。小程序和 App 需通过 `config.filePath` 传文件路径。
+以 `uni.uploadFile` 发送上传请求。`data` 可以是 `FormData`（文件字段 + 普通字段）、`File`/`Blob`，或 JSON 字符串。`FormData` 里的多个文件字段会全部保留。也可以用 `config.file` 传单个文件，或用 `config.files` 传文件列表。小程序和 App 需通过 `config.filePath` 传文件路径。
 
 `uni.request` 只能原样发送字符串和 `ArrayBuffer`。用 `axios.post` 传 `FormData` 或 `Blob` 会以 `ERR_NOT_SUPPORT` 拒绝，请改用 `axios.upload`。
 

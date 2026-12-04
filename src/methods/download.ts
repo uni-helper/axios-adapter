@@ -8,7 +8,7 @@ import { progressEventReducer, readUniResult, resolveUniAppRequestOptions, subsc
 
 import OnCanceled from './onCanceled'
 
-type UniDownloadTask = ReturnType<Uni['downloadFile']>
+type UniDownloadTask = UniNamespace.DownloadTask
 
 const uniAppDownload: Method = (config) => {
   return new Promise((resolve, reject) => {
@@ -17,7 +17,7 @@ const uniAppDownload: Method = (config) => {
     responseConfig.headers = new AxiosHeaders(requestOptions.header)
 
     const onCanceled = new OnCanceled(config)
-    // task 设为 null 表示请求已被取消或已完成，后续回调不再处理
+    // task 为 null 表示请求已取消或已完成。后续回调不再处理。
     let task: UniDownloadTask | null = uni.downloadFile({
       ...requestOptions,
       success(result) {
@@ -26,7 +26,7 @@ const uniAppDownload: Method = (config) => {
 
         const response: AxiosResponse = {
           config: responseConfig,
-          // uni.downloadFile 返回临时文件路径，而非文件内容
+          // uni.downloadFile 返回临时文件路径，不返回文件内容。
           data: result.tempFilePath,
           headers: {},
           status: result.statusCode,
@@ -48,8 +48,8 @@ const uniAppDownload: Method = (config) => {
       },
     })
 
-    // uni-app 用 onProgressUpdate 而非浏览器的 ProgressEvent，需通过 reducer 适配。
-    // uni-app x 的 DownloadTask 没有这两个回调，只有 abort。
+    // uni-app 用 onProgressUpdate，浏览器用 ProgressEvent。这里通过 reducer 适配。
+    // 任务对象不一定提供进度回调，先检查再注册。
     if (typeof config.onDownloadProgress === 'function' && typeof task.onProgressUpdate === 'function')
       task.onProgressUpdate(progressEventReducer(config.onDownloadProgress))
 

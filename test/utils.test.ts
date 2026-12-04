@@ -88,6 +88,16 @@ describe('resolveUniAppRequestOptions', () => {
       expect(options[key as keyof typeof options]).toBe(value)
     }
   })
+  it('lets an explicit dataType override the responseType mapping', () => {
+    // dataType 决定 uni 是否对响应执行 JSON.parse。用户显式传入时必须生效，
+    // 否则 axios 拿到的是解析后的对象，而不是调用方要求的字符串。
+    expect(resolveUniAppRequestOptions({ url: '/x', dataType: 'text' }).dataType).toBe('text')
+    expect(resolveUniAppRequestOptions({
+      url: '/x',
+      dataType: 'text',
+      responseType: 'json',
+    }).dataType).toBe('text')
+  })
   it('translates axios timeout semantics into uni timeout semantics', () => {
     // 两个框架对 0 的含义相反：axios 0 = 不超时，uni 0 = 立即超时。
     // 直接透传 0 会让请求立刻超时（实测回归）。
