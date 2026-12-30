@@ -1,61 +1,79 @@
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import type { Method } from '../types'
 
-import { AxiosHeaders } from 'axios'
 // @ts-expect-error ignore
-import settle from 'axios/unsafe/core/settle'
-import { progressEventReducer, readUniResult, resolveUniAppRequestOptions, subscribeHeaders, toAxiosError } from '../utils'
+import settle from 'axios/unsafe/core/settle.js'
+import {
+  createNegativeTimeoutError,
+  progressEventReducer,
+  readUniResult,
+  resolveUniAppRequestOptions,
+  subscribeHeaders,
+  toAxiosError,
+} from '../utils'
 
 import OnCanceled from './onCanceled'
 
 type UniDownloadTask = UniNamespace.DownloadTask
 
 const uniAppDownload: Method = (config) => {
+  const timeoutError = createNegativeTimeoutError(config)
+  if (timeoutError)
+    return Promise.reject(timeoutError)
+
   return new Promise((resolve, reject) => {
     const requestOptions = resolveUniAppRequestOptions(config)
     const responseConfig = config as InternalAxiosRequestConfig
-    responseConfig.headers = new AxiosHeaders(requestOptions.header)
 
     const onCanceled = new OnCanceled(config)
-    // task 为 null 表示请求已取消或已完成。后续回调不再处理。
-    let task: UniDownloadTask | null = uni.downloadFile({
+    // 先声明 settled 与 task，避免 uni.downloadFile 同步触发 fail/complete 时遇到 TDZ 或漏清理。
+    let settled = false
+    let task: UniDownloadTask | undefined
+    task = uni.downloadFile({
       ...requestOptions,
+      filePath: config.filePath ?? undefined,
       success(result) {
-        if (!task)
+        if (settled)
           return
+        settled = true
 
         const response: AxiosResponse = {
           config: responseConfig,
-          // uni.downloadFile 返回临时文件路径，不返回文件内容。
-          data: result.tempFilePath,
+          // uni.downloadFile 返回临时文件路径；微信小程序传入 filePath 时只返回 filePath。
+          data: result.tempFilePath || (result as { filePath?: string }).filePath,
           headers: {},
           status: result.statusCode,
           statusText: readUniResult(result).errMsg || 'OK',
           request: task,
         }
         settle(resolve, reject, response)
-        task = null
       },
       fail(error) {
-        if (!task)
+        if (settled)
           return
+        settled = true
 
         reject(toAxiosError(readUniResult(error), 'downloadFile', responseConfig, task))
-        task = null
       },
       complete() {
         onCanceled.unsubscribeAll()
+        task = undefined
       },
     })
 
+    if (settled)
+      return
+
     // uni-app 用 onProgressUpdate，浏览器用 ProgressEvent。这里通过 reducer 适配。
-    // 任务对象不一定提供进度回调，先检查再注册。
-    if (typeof config.onDownloadProgress === 'function' && typeof task.onProgressUpdate === 'function')
-      task.onProgressUpdate(progressEventReducer(config.onDownloadProgress))
+    // 任务对象不一定提供进度回调（同步失败时可能返回 undefined），先检查再注册。
+    if (typeof config.onDownloadProgress === 'function' && typeof task?.onProgressUpdate === 'function')
+      task.onProgressUpdate(progressEventReducer(config.onDownloadProgress, true))
 
     subscribeHeaders(task, config.onHeadersReceived)
 
-    onCanceled.subscribe(task, reject)
+    onCanceled.subscribe(task, reject, () => {
+      settled = true
+    })
   })
 }
 

@@ -1,6 +1,6 @@
 import type { AxiosAdapter, AxiosRequestConfig } from 'axios'
 import type { UserOptions } from './types'
-import { Axios } from 'axios'
+import { Axios, mergeConfig } from 'axios'
 import { getUniAppMethod } from './methods'
 
 export * from './globalExtensions'
@@ -12,19 +12,21 @@ export type { Options, UserOptions } from './types'
 // 小程序运行时把打包结果放在同一词法作用域，故用 uniApp 前缀命名。
 function mountUploadDownload(): void {
   Axios.prototype.download = function (url, config) {
-    return this.request({
-      url,
-      method: 'download',
-      ...config,
-    })
+    return this.request(
+      mergeConfig(config || {}, {
+        method: 'download',
+        url,
+      }),
+    )
   }
   Axios.prototype.upload = function (url, data, config) {
-    return this.request({
-      url,
-      method: 'upload',
-      data,
-      ...config,
-    })
+    return this.request(
+      mergeConfig(config || {}, {
+        method: 'upload',
+        url,
+        data,
+      }),
+    )
   }
 }
 

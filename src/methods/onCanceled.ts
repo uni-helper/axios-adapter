@@ -18,39 +18,65 @@ export default class OnCanceled<T> {
     this.config = config
   }
 
-  subscribe(task: AbortableTask, reject: (reason?: unknown) => void): void {
+  subscribe(
+    task: AbortableTask | undefined,
+    reject: (reason?: unknown) => void,
+    onCancel?: () => void,
+  ): void {
     const { cancelToken, signal } = this.config
     if (!cancelToken && !signal)
       return
+
+    let canceled = false
+
+    // 在注册任何监听前先处理已取消状态，避免提前 return 时泄漏另一个取消来源。
+    if (cancelToken?.reason) {
+      canceled = true
+      onCancel?.()
+      reject(cancelToken.reason)
+      return
+    }
+
+    if (signal?.aborted) {
+      canceled = true
+      onCancel?.()
+      reject(new CanceledError(undefined, this.config as InternalAxiosRequestConfig, task))
+      return
+    }
 
     // signal 与 cancelToken 的回调参数不同。signal 给 DOM Event，
     // cancelToken 给调用方传入的 CanceledError 或任意值。两者各自构造。
     // 不用 instanceof 判断：小程序运行时没有 Event 构造器，构造器判断恒为假。
     const onAbort = (): void => {
+      if (canceled)
+        return
+      canceled = true
+      this.unsubscribeAll()
+      onCancel?.()
       reject(new CanceledError(undefined, this.config as InternalAxiosRequestConfig, task))
-      task.abort?.()
+      task?.abort?.()
     }
     const onTokenCanceled = (cancel?: unknown): void => {
+      if (canceled)
+        return
+      canceled = true
+      this.unsubscribeAll()
+      onCancel?.()
       reject(cancel)
-      task.abort?.()
+      task?.abort?.()
+    }
+
+    // 先保存清理函数再注册监听，保证同步触发取消时也能解绑两个来源。
+    this.unsubscribe = (): void => {
+      cancelToken?.unsubscribe(onTokenCanceled)
+      signal?.removeEventListener?.('abort', onAbort)
     }
 
     if (cancelToken)
       cancelToken.subscribe(onTokenCanceled)
 
-    if (signal) {
-      // signal 可能在订阅前就已 abort。此时直接触发取消。
-      if (signal.aborted) {
-        onAbort()
-        return
-      }
+    if (!canceled && signal)
       signal.addEventListener?.('abort', onAbort)
-    }
-
-    this.unsubscribe = (): void => {
-      cancelToken?.unsubscribe(onTokenCanceled)
-      signal?.removeEventListener?.('abort', onAbort)
-    }
   }
 
   unsubscribeAll(): void {

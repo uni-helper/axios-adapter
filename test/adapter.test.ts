@@ -373,4 +373,274 @@ describe('axios instance with UniApp adapter', () => {
       statusCode: 200,
     })
   })
+
+  it('forwards name, strips Content-Type, handles plain objects, and preserves upload response headers', async () => {
+    vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
+      setTimeout(() => options.success?.({
+        statusCode: 200,
+        errMsg: 'uploadFile:ok',
+        data: 'ok',
+        header: { 'x-upload': 'yes' },
+      }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.UploadTask
+    }) as unknown as typeof uni.uploadFile)
+
+    const response = await instance.upload(
+      'https://example.com/upload',
+      { tag: 'v1' },
+      {
+        filePath: '/tmp/avatar.png',
+        name: 'avatar',
+        headers: { 'x-custom': '1' },
+      },
+    )
+
+    const sent = vi.mocked(uni.uploadFile).mock.calls.at(-1)![0]
+    expect(sent.name).toBe('avatar')
+    expect(sent.filePath).toBe('/tmp/avatar.png')
+    expect(sent.formData).toEqual({ tag: 'v1' })
+    expect(sent.header).not.toHaveProperty('Content-Type')
+    expect(sent.header).not.toHaveProperty('content-type')
+    expect(sent.header['x-custom']).toBe('1')
+    expect(response.headers['x-upload']).toBe('yes')
+
+    vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
+      setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', data: 'ok' }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.UploadTask
+    }) as unknown as typeof uni.uploadFile)
+
+    await instance.upload(
+      'https://example.com/upload',
+      undefined,
+      {
+        filePath: '/tmp/avatar.png',
+        headers: { 'Content-Type': 'multipart/form-data' },
+      },
+    )
+    const sentMultipart = vi.mocked(uni.uploadFile).mock.calls.at(-1)![0]
+    expect(sentMultipart.header).not.toHaveProperty('Content-Type')
+    expect(sentMultipart.header).not.toHaveProperty('content-type')
+  })
+
+  it('ignores non-object JSON strings and accepts raw plain objects for upload formData', async () => {
+    vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
+      setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', data: 'ok' }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.UploadTask
+    }) as unknown as typeof uni.uploadFile)
+
+    await instance.upload('https://example.com/upload', '123', { filePath: '/tmp/a' })
+    expect(vi.mocked(uni.uploadFile).mock.calls.at(-1)![0].formData).toEqual({})
+
+    vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
+      setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', data: 'ok' }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.UploadTask
+    }) as unknown as typeof uni.uploadFile)
+
+    await instance.upload(
+      'https://example.com/upload',
+      { field: 'value' },
+      { filePath: '/tmp/a', transformRequest: [] },
+    )
+    expect(vi.mocked(uni.uploadFile).mock.calls.at(-1)![0].formData).toEqual({ field: 'value' })
+  })
+
+  it('forwards download filePath and falls back to result.filePath', async () => {
+    vi.mocked(uni.downloadFile).mockImplementationOnce(((options: UniApp.DownloadFileOption) => {
+      setTimeout(() => options.success?.({
+        statusCode: 200,
+        errMsg: 'downloadFile:ok',
+        tempFilePath: '',
+        filePath: '/saved/file.pdf',
+      } as unknown as UniApp.DownloadSuccessData))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.DownloadTask
+    }) as unknown as typeof uni.downloadFile)
+
+    const response = await instance.download('https://example.com/download', {
+      filePath: '/saved/file.pdf',
+    })
+
+    expect(vi.mocked(uni.downloadFile).mock.calls.at(-1)![0].filePath).toBe('/saved/file.pdf')
+    expect(response.data).toBe('/saved/file.pdf')
+  })
+
+  it('ignores unimplemented onHeadersReceived stubs without breaking download or upload', async () => {
+    vi.mocked(uni.downloadFile).mockImplementationOnce(((options: UniApp.DownloadFileOption) => {
+      setTimeout(() => options.success?.({
+        statusCode: 200,
+        errMsg: 'downloadFile:ok',
+        tempFilePath: '/tmp/a',
+      }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: () => {
+          throw new Error('Method not implemented.')
+        },
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.DownloadTask
+    }) as unknown as typeof uni.downloadFile)
+
+    const response = await instance.download('https://example.com/download', {
+      onHeadersReceived: () => {},
+    })
+    expect(response.status).toBe(200)
+  })
+
+  it('normalizes DingTalk array headers on success and fail without mutating input', async () => {
+    const rawHeader = [
+      { 'x-a': '1' },
+      { 'x-b': '2' },
+    ]
+    vi.mocked(uni.request).mockImplementationOnce(((options: UniApp.RequestOptions) => {
+      setTimeout(() => options.success?.({
+        statusCode: 200,
+        data: 'ok',
+        header: rawHeader,
+        errMsg: 'request:ok',
+        cookies: [],
+      }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+      } as unknown as UniNamespace.RequestTask
+    }) as unknown as typeof uni.request)
+
+    const response = await instance.get('/get')
+    expect(response.headers['x-a']).toBe('1')
+    expect(response.headers['x-b']).toBe('2')
+    expect(Array.isArray(rawHeader)).toBe(true)
+
+    mockRequestFail({
+      errMsg: 'request:fail http status error',
+      statusCode: 500,
+      header: [
+        { 'x-err': 'boom' },
+      ],
+    })
+    const error = await instance.get('/fail-array-header').catch(e => e)
+    expect(error.response.status).toBe(500)
+    expect(error.response.headers['x-err']).toBe('boom')
+  })
+
+  it('does not mutate config.headers with derived Basic Authorization header', async () => {
+    const headers = new axios.AxiosHeaders({ 'x-test': '1' })
+    vi.mocked(uni.request).mockImplementationOnce(((options: UniApp.RequestOptions) => {
+      setTimeout(() => options.success?.({
+        statusCode: 200,
+        data: 'ok',
+        header: {},
+        errMsg: 'request:ok',
+        cookies: [],
+      }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+      } as unknown as UniNamespace.RequestTask
+    }) as unknown as typeof uni.request)
+
+    const response = await instance.get('/get', {
+      headers,
+      auth: { username: 'u', password: 'p' },
+    })
+
+    expect(vi.mocked(uni.request).mock.calls.at(-1)![0].header.Authorization).toBe(`Basic ${btoa('u:p')}`)
+    expect(response.config.headers.has('Authorization')).toBe(false)
+    expect(headers.has('Authorization')).toBe(false)
+  })
+
+  it('rejects negative timeout before calling uni.request', async () => {
+    vi.mocked(uni.request).mockClear()
+    const error = await instance.get('/get', {
+      timeout: -1,
+      timeoutErrorMessage: 'deadline passed',
+    }).catch(e => e)
+
+    expect(error.code).toBe('ETIMEDOUT')
+    expect(error.message).toBe('deadline passed')
+    expect(uni.request).not.toHaveBeenCalled()
+  })
+
+  it('rejects custom env.FormData instances on the uni.request path', async () => {
+    class MiniFormData {
+      append() {}
+    }
+    vi.mocked(uni.request).mockClear()
+    const error = await instance.postForm('/post', { a: '1' }, {
+      env: { FormData: MiniFormData },
+    }).catch(e => e)
+
+    expect(error.code).toBe('ERR_NOT_SUPPORT')
+    expect(uni.request).not.toHaveBeenCalled()
+  })
+
+  it('keeps explicit url, method, and data arguments on download/upload helpers', async () => {
+    vi.mocked(uni.downloadFile).mockImplementationOnce(((options: UniApp.DownloadFileOption) => {
+      setTimeout(() => options.success?.({
+        statusCode: 200,
+        errMsg: 'OK',
+        tempFilePath: '/tmp/a',
+      }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.DownloadTask
+    }) as unknown as typeof uni.downloadFile)
+
+    await instance.download('/a', { method: 'get', url: '/b' })
+    expect(vi.mocked(uni.downloadFile).mock.calls.at(-1)![0].url).toBe('https://example.com/a')
+
+    const form = new FormData()
+    form.append('k', 'v')
+    vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
+      setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', data: 'ok' }))
+      return {
+        abort: vi.fn(),
+        offHeadersReceived: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onProgressUpdate: vi.fn(),
+        offProgressUpdate: vi.fn(),
+      } as unknown as UniNamespace.UploadTask
+    }) as unknown as typeof uni.uploadFile)
+
+    await instance.upload('/a', form, { url: '/b', data: undefined })
+    const sent = vi.mocked(uni.uploadFile).mock.calls.at(-1)![0]
+    expect(sent.url).toBe('https://example.com/a')
+    expect(sent.formData).toEqual({ k: 'v' })
+  })
 })

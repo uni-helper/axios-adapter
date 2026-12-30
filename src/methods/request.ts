@@ -3,8 +3,15 @@ import type { Method, UniNetworkRequestWithoutCallback } from '../types'
 
 import { AxiosError, AxiosHeaders } from 'axios'
 // @ts-expect-error ignore
-import settle from 'axios/unsafe/core/settle'
-import { readUniResult, resolveUniAppRequestOptions, subscribeHeaders, toAxiosError } from '../utils'
+import settle from 'axios/unsafe/core/settle.js'
+import {
+  createNegativeTimeoutError,
+  normalizeUniHeaders,
+  readUniResult,
+  resolveUniAppRequestOptions,
+  subscribeHeaders,
+  toAxiosError,
+} from '../utils'
 
 import OnCanceled from './onCanceled'
 
@@ -13,10 +20,16 @@ type UniRequestTask = UniNamespace.RequestTask
 const uniAppRequest: Method = (config) => {
   // uni.request 只原样发送 string 与 ArrayBuffer，其余走 data.toString()。
   // FormData 会变成空 body。Blob 会变成 "[object Blob]"，二进制内容全部丢失。
-  // 上传请改用 axios.upload()，它走 uni.uploadFile。
+  // 小程序无全局 FormData，postForm 等会走 config.env.FormData，需要一并拦截。
   const { data } = config
+  const bodyTag = data && typeof data === 'object'
+    ? Object.prototype.toString.call(data)
+    : ''
   const unsupportedBody = (typeof FormData !== 'undefined' && data instanceof FormData)
     || (typeof Blob !== 'undefined' && data instanceof Blob)
+    || (typeof config.env?.FormData === 'function' && data instanceof config.env.FormData)
+    || bodyTag === '[object FormData]'
+    || bodyTag === '[object Blob]'
   if (unsupportedBody) {
     return Promise.reject(new AxiosError(
       'uni.request cannot send FormData or Blob; use axios.upload() instead',
@@ -25,30 +38,29 @@ const uniAppRequest: Method = (config) => {
     ))
   }
 
+  const timeoutError = createNegativeTimeoutError(config)
+  if (timeoutError)
+    return Promise.reject(timeoutError)
+
   return new Promise((resolve, reject) => {
     const requestOptions = resolveUniAppRequestOptions(config)
     const responseConfig = config as InternalAxiosRequestConfig
-    responseConfig.headers = new AxiosHeaders(requestOptions.header)
 
     const onCanceled = new OnCanceled(config)
-    // task 为 null 表示请求已取消或已完成。后续回调不再处理。
-    let task: UniRequestTask | null = uni.request({
+    // 先声明 settled 与 task，避免 uni.request 同步触发 fail/complete 时遇到 TDZ 或漏清理。
+    let settled = false
+    let task: UniRequestTask | undefined
+    task = uni.request({
       ...requestOptions,
       // uni 只认大写 HTTP 方法。download/upload 是自定义方法名，不走这里。
       method: config.method?.toUpperCase() as UniNetworkRequestWithoutCallback['method'],
       data,
       success(result) {
-        if (!task)
+        if (settled)
           return
+        settled = true
 
-        // 钉钉小程序安卓端把 header 返回为 [{ key: value }, ...]。这里合并为对象。
-        if (Array.isArray(result.header)) {
-          const dingHeader = {}
-          result.header.forEach(h => Object.assign(dingHeader, h))
-          result.header = dingHeader
-        }
-
-        const headers = new AxiosHeaders(result.header)
+        const headers = new AxiosHeaders(normalizeUniHeaders(result.header))
         const response: AxiosResponse = {
           config: responseConfig,
           data: result.data,
@@ -59,11 +71,11 @@ const uniAppRequest: Method = (config) => {
           cookies: result.cookies,
         }
         settle(resolve, reject, response)
-        task = null
       },
       fail(error) {
-        if (!task)
+        if (settled)
           return
+        settled = true
 
         // uni-app 的 fail 回调用 errMsg 区分错误类型。这里映射为 axios 标准错误码。
         const failResult = readUniResult(error)
@@ -77,7 +89,7 @@ const uniAppRequest: Method = (config) => {
           settle(resolve, reject, {
             config: responseConfig,
             data: failResult.data,
-            headers: new AxiosHeaders(failResult.header),
+            headers: new AxiosHeaders(normalizeUniHeaders(failResult.header)),
             status: failResult.statusCode,
             statusText: errMsg,
             request: task,
@@ -87,16 +99,21 @@ const uniAppRequest: Method = (config) => {
           // 未知的 fail 不伪造 error.response。axios 只在服务端真的响应过时才提供它。
           reject(toAxiosError(failResult, 'request', responseConfig, task))
         }
-        task = null
       },
       complete() {
         onCanceled.unsubscribeAll()
+        task = undefined
       },
     })
 
+    if (settled)
+      return
+
     subscribeHeaders(task, config.onHeadersReceived)
 
-    onCanceled.subscribe(task, reject)
+    onCanceled.subscribe(task, reject, () => {
+      settled = true
+    })
   })
 }
 

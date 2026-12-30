@@ -105,4 +105,80 @@ describe('request cancellation', () => {
     expect(error.message).toBe('user aborted')
     expect(abort).toHaveBeenCalledOnce()
   })
+
+  it('unsubscribes the other cancel source and avoids double abort when both are provided', async () => {
+    const abort = vi.fn()
+    mockPendingRequest(abort)
+    const controller = new AbortController()
+    const source = axios.CancelToken.source()
+    const unsubscribeSpy = vi.spyOn(source.token, 'unsubscribe')
+
+    const pending = createInstance().get('/slow', {
+      signal: controller.signal,
+      cancelToken: source.token,
+    }).catch(e => e)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    controller.abort()
+    source.cancel('late cancel')
+    const error = await pending
+
+    expect(axios.isCancel(error)).toBe(true)
+    expect(unsubscribeSpy).toHaveBeenCalledOnce()
+    expect(abort).toHaveBeenCalledOnce()
+  })
+
+  it('does not leak cancelToken when signal is already aborted on direct adapter call', async () => {
+    const adapter = createUniAppAxiosAdapter()
+    const abort = vi.fn()
+    mockPendingRequest(abort)
+    const controller = new AbortController()
+    controller.abort()
+    const source = axios.CancelToken.source()
+    const subscribeSpy = vi.spyOn(source.token, 'subscribe')
+
+    const error = await adapter({
+      url: 'https://example.com/slow',
+      headers: new axios.AxiosHeaders(),
+      signal: controller.signal,
+      cancelToken: source.token,
+    }).catch(e => e)
+
+    expect(axios.isCancel(error)).toBe(true)
+    expect(subscribeSpy).not.toHaveBeenCalled()
+    expect(abort).not.toHaveBeenCalled()
+  })
+
+  it('rejects synchronous fail callbacks without TDZ or hanging promises', async () => {
+    vi.mocked(uni.request).mockImplementationOnce(((options: UniApp.RequestOptions) => {
+      options.fail?.({ errMsg: 'request:fail invalid url' })
+      options.complete?.({ errMsg: 'request:fail invalid url' })
+      return undefined as unknown as UniNamespace.RequestTask
+    }) as unknown as typeof uni.request)
+
+    const requestError = await createInstance().get('/sync-fail').catch(e => e)
+    expect(requestError.code).toBe('ERR_NETWORK')
+    expect(requestError.message).toBe('request:fail invalid url')
+
+    vi.mocked(uni.downloadFile).mockImplementationOnce(((options: UniApp.DownloadFileOption) => {
+      options.fail?.({ errMsg: 'downloadFile:fail invalid url' })
+      options.complete?.({ errMsg: 'downloadFile:fail invalid url' })
+      return undefined as unknown as UniNamespace.DownloadTask
+    }) as unknown as typeof uni.downloadFile)
+
+    const downloadError = await createInstance().download('/sync-fail', {
+      onDownloadProgress: () => {},
+    }).catch(e => e)
+    expect(downloadError.code).toBe('ERR_NETWORK')
+
+    vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
+      options.fail?.({ errMsg: 'uploadFile:fail file error' })
+      options.complete?.({ errMsg: 'uploadFile:fail file error' })
+      return undefined as unknown as UniNamespace.UploadTask
+    }) as unknown as typeof uni.uploadFile)
+
+    const uploadError = await createInstance().upload('/sync-fail', undefined, {
+      onUploadProgress: () => {},
+    }).catch(e => e)
+    expect(uploadError.code).toBe('ERR_NETWORK')
+  })
 })

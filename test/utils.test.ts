@@ -1,5 +1,6 @@
+import type { InternalAxiosRequestConfig } from 'axios'
 import { describe, expect, it } from 'vitest'
-import { resolveUniAppRequestOptions } from '../src/utils'
+import { resolveUniAppRequestOptions, toAxiosError } from '../src/utils'
 
 describe('resolveUniAppRequestOptions', () => {
   it('default', () => {
@@ -74,14 +75,18 @@ describe('resolveUniAppRequestOptions', () => {
       enableCache: true,
       enableHttpDNS: true,
       httpDNSServiceId: 'id',
+      httpDNSTimeout: 3000,
       enableChunked: true,
       enableCookie: true,
+      enableProfile: true,
       cloudCache: true,
       defer: true,
+      redirect: 'manual' as const,
       withCredentials: true,
       sslVerify: false,
       firstIpv4: true,
       forceCellularNetwork: true,
+      useHighPerformanceMode: true,
     }
     const options = resolveUniAppRequestOptions({ url: '/x', ...all })
     for (const [key, value] of Object.entries(all)) {
@@ -103,7 +108,58 @@ describe('resolveUniAppRequestOptions', () => {
     // 直接透传 0 会让请求立刻超时（实测回归）。
     expect(resolveUniAppRequestOptions({}).timeout).toBe(60000)
     expect(resolveUniAppRequestOptions({ timeout: 0 }).timeout).toBe(2147483647)
+    expect(resolveUniAppRequestOptions({ timeout: Number.POSITIVE_INFINITY }).timeout).toBe(2147483647)
+    expect(resolveUniAppRequestOptions({ timeout: 9999999999 }).timeout).toBe(2147483647)
     expect(resolveUniAppRequestOptions({ timeout: 5000 }).timeout).toBe(5000)
+  })
+  it('joins array header values into strings', () => {
+    const options = resolveUniAppRequestOptions({
+      url: '/x',
+      headers: {
+        'x-multi': ['a', 'b'],
+      },
+    })
+    expect(options.header['x-multi']).toBe('a, b')
+  })
+  it('encodes Basic auth without global btoa in mini-programs', () => {
+    const globals = globalThis as { btoa?: typeof btoa }
+    const savedBtoa = globals.btoa
+    delete globals.btoa
+    try {
+      const ascii = resolveUniAppRequestOptions({
+        auth: { username: 'uname', password: 'pwd' },
+      })
+      expect(ascii.header.Authorization).toBe(`Basic ${savedBtoa!('uname:pwd')}`)
+
+      const utf8 = resolveUniAppRequestOptions({
+        auth: { username: 'üser', password: 'pwd' },
+        transitional: { encodeBasicAuthUsername: true },
+      })
+      const expectedUtf8 = savedBtoa!(String.fromCharCode(...new TextEncoder().encode('üser:pwd')))
+      expect(utf8.header.Authorization).toBe(`Basic ${expectedUtf8}`)
+
+      expect(() => resolveUniAppRequestOptions({
+        auth: { username: '张三', password: 'pwd' },
+      })).toThrowError(expect.objectContaining({
+        code: 'ERR_BAD_OPTION_VALUE',
+        isAxiosError: true,
+      }))
+    }
+    finally {
+      globals.btoa = savedBtoa
+    }
+  })
+  it('maps fail timeout with timeoutErrorMessage and fail abort to ECONNABORTED', () => {
+    const config = {
+      timeoutErrorMessage: 'custom timeout',
+    } as InternalAxiosRequestConfig
+    const timeoutErr = toAxiosError({ errMsg: 'request:fail timeout' }, 'request', config, {})
+    expect(timeoutErr.code).toBe('ETIMEDOUT')
+    expect(timeoutErr.message).toBe('custom timeout')
+
+    const abortErr = toAxiosError({ errMsg: 'request:fail abort' }, 'request', config, {})
+    expect(abortErr.code).toBe('ECONNABORTED')
+    expect(abortErr.message).toBe('request:fail abort')
   })
   it('honors allowAbsoluteUrls: false when combining baseURL with an absolute url', () => {
     const target = { baseURL: 'https://example.com', url: 'https://other.com/api' }
