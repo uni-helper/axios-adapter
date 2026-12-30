@@ -1,15 +1,15 @@
 import type { AxiosPromise, AxiosRequestConfig } from 'axios'
 
-// 适配器选项。当前没有字段。保留类型，公开签名不变。
+// 适配器选项。当前为空，仅保留以维持公开签名稳定。
 export interface Options {}
 
 export interface UserOptions extends Partial<Options> {}
 
 export type Method = (config: AxiosRequestConfig) => AxiosPromise
 
-// 三种 uni 网络 API 的公共参数：url、header、超时等。
-// 类型取自 uni.request 的实参类型，随安装的 uni 类型包变化。
-// 上传、下载各自的 file、formData 等字段由对应方法补上。
+// 三个 uni 网络 API 的公共参数类型。
+// 类型派生自 uni.request 的参数类型，随安装的 uni 类型包同步更新。
+// 上传和下载专用字段由各自方法补充。
 export type UniNetworkRequestWithoutCallback = Omit<
   Parameters<Uni['request']>[0],
   'success' | 'fail' | 'complete'

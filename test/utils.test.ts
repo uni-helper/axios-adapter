@@ -43,7 +43,7 @@ describe('resolveUniAppRequestOptions', () => {
     `)
   })
   it('passes only uni options through, not axios-owned config keys', () => {
-    // axios 的 config 有 20 多个自有键；把它们传给 uni 会过一次原生 bridge。
+    // axios config 包含 20 多个自有键。白名单防止这些键通过原生 bridge。
     const options = resolveUniAppRequestOptions({
       url: '/x',
       params: { a: 1 },
@@ -67,8 +67,8 @@ describe('resolveUniAppRequestOptions', () => {
     ])
   })
   it('forwards every documented uni request option', () => {
-    // 白名单必须覆盖 @dcloudio/types里 RequestOptions 的全部专有字段；
-    // 漏一个，该选项就会被静默丢弃。
+    // 白名单必须覆盖 @dcloudio/types 中 RequestOptions 的专有字段。
+    // 缺少字段会导致对应选项被静默丢弃。
     const all = {
       enableHttp2: true,
       enableQuic: true,
@@ -94,8 +94,7 @@ describe('resolveUniAppRequestOptions', () => {
     }
   })
   it('lets an explicit dataType override the responseType mapping', () => {
-    // dataType 决定 uni 是否对响应执行 JSON.parse。用户显式传入时必须生效，
-    // 否则 axios 拿到的是解析后的对象，而不是调用方要求的字符串。
+    // dataType 控制 uni 是否执行 JSON.parse。显式传入的值必须生效。
     expect(resolveUniAppRequestOptions({ url: '/x', dataType: 'text' }).dataType).toBe('text')
     expect(resolveUniAppRequestOptions({
       url: '/x',
@@ -104,8 +103,8 @@ describe('resolveUniAppRequestOptions', () => {
     }).dataType).toBe('text')
   })
   it('translates axios timeout semantics into uni timeout semantics', () => {
-    // 两个框架对 0 的含义相反：axios 0 = 不超时，uni 0 = 立即超时。
-    // 直接透传 0 会让请求立刻超时（实测回归）。
+    // axios 中 0 表示不超时。uni 中 0 表示立即超时。
+    // 适配器将 0、Infinity 和溢出值映射为 2147483647。
     expect(resolveUniAppRequestOptions({}).timeout).toBe(60000)
     expect(resolveUniAppRequestOptions({ timeout: 0 }).timeout).toBe(2147483647)
     expect(resolveUniAppRequestOptions({ timeout: Number.POSITIVE_INFINITY }).timeout).toBe(2147483647)
@@ -170,21 +169,21 @@ describe('resolveUniAppRequestOptions', () => {
       .toBe('https://example.com/https://other.com/api')
   })
   it('combines a slash-only baseURL with the root path (axios 1.22 combineURLs)', () => {
-    // axios 1.22 起 combineURLs 对纯斜杠 baseURL 返回根路径；适配器复用 axios 的实现，
-    // 这里钉住该行为，升级 axios 时能发现调用面变化。
+    // axios 1.22 中 combineURLs 对纯斜杠 baseURL 返回根路径。
+    // 此用例固定复用 axios 实现时的预期行为。
     expect(resolveUniAppRequestOptions({
       baseURL: '/',
       url: 'users',
     }).url).toBe('/users')
   })
   it('keeps a nullish url out of the request path instead of throwing (axios 1.22 assertValidRequestUrl)', () => {
-    // axios 1.22 只对内置 adapter 校验空 url；自定义 adapter 不受影响，
-    // 适配器把空 url 变成空串交给 uni，而不是抛 ERR_INVALID_URL。
+    // axios 1.22 仅对内置适配器校验空 url。
+    // 自定义适配器不抛出 ERR_INVALID_URL，缺失 url 时回退为空串。
     expect(resolveUniAppRequestOptions({ baseURL: 'https://example.com' }).url)
       .toBe('https://example.com')
   })
   it('wraps an unencodable Basic auth username in an AxiosError', () => {
-    // 未开启 encodeBasicAuthUsername 时用户名按原字节发送，超出 Latin-1 的字符会让 btoa 抛错
+    // 未开启 encodeBasicAuthUsername 时，非 Latin-1 用户名会导致编码抛出 ERR_BAD_OPTION_VALUE。
     expect(() => resolveUniAppRequestOptions({
       auth: { username: '张三', password: 'pwd' },
     })).toThrowError(expect.objectContaining({
@@ -194,7 +193,7 @@ describe('resolveUniAppRequestOptions', () => {
   })
   it('auth encodes a non-ASCII username only when transitional.encodeBasicAuthUsername is true', () => {
     const auth = { username: 'üser', password: 'pwd' }
-    // 期望值用 TextEncoder + btoa 独立算出，不经由适配器里的 encodeUTF8
+    // 使用 TextEncoder 与 btoa 独立计算期望值，不复用适配器内部的 encodeUTF8。
     const asSentBytes = btoa('üser:pwd')
     const asUTF8 = btoa(String.fromCharCode(...new TextEncoder().encode('üser:pwd')))
     expect(asSentBytes).not.toBe(asUTF8)

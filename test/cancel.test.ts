@@ -2,11 +2,8 @@ import axios from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createUniAppAxiosAdapter } from '../src'
 
-// 取消路径此前完全没有测试。这里覆盖三种来源：
-// - AbortController signal（现代标准 API）
-// - 预取消的 signal（订阅前就已 abort）
-// - cancelToken（axios 旧版 API）
-// 关键前提：小程序运行时没有 Event 构造器，取消逻辑不能靠 instanceof Event 判断。
+// 覆盖三种取消来源：AbortController signal、预取消 signal 和旧版 CancelToken。
+// 小程序运行时没有 Event 构造器。取消逻辑不能依赖 instanceof Event。
 
 function createInstance() {
   return axios.create({
@@ -15,7 +12,7 @@ function createInstance() {
   })
 }
 
-// 让下一次 uni.request 挂起，直到测试主动 abort，以便观察取消行为
+// 挂起下一次 uni.request，直到测试主动触发取消。
 function mockPendingRequest(abort: ReturnType<typeof vi.fn>) {
   vi.mocked(uni.request).mockImplementationOnce(((options: UniApp.RequestOptions) => {
     setTimeout(() => options.success?.({
@@ -54,8 +51,7 @@ describe('request cancellation', () => {
   })
 
   it('still cancels when the runtime has no Event constructor', async () => {
-    // 小程序运行时没有 Event；旧实现用 `instanceof Event` 判断来源，
-    // 守卫会让条件恒假，signal 取消会被当成普通错误透传。
+    // 小程序运行时没有 Event 构造器。取消逻辑不能使用 instanceof Event 判断来源。
     const globals = globalThis as { Event?: unknown }
     const savedEvent = globals.Event
     delete globals.Event
@@ -87,7 +83,7 @@ describe('request cancellation', () => {
     const error = await createInstance().get('/slow', { signal: controller.signal }).catch(e => e)
 
     expect(axios.isCancel(error)).toBe(true)
-    // 请求尚未真正发出，不该调用 abort
+    // 请求尚未发出，不应调用 task.abort。
     expect(abort).not.toHaveBeenCalled()
   })
 

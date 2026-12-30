@@ -1,12 +1,11 @@
 import type { AxiosRequestConfig, AxiosResponse } from 'axios'
 import axios, { AxiosError } from 'axios'
 import { describe, expect, expectTypeOf, it } from 'vitest'
-// 引入入口以触发 axios 的类型增强。运行时断言与类型断言都依赖这次导入。
+// 引入入口文件以加载 axios 全局类型扩展。
 import { createUniAppAxiosAdapter } from '../src'
 
-// 锁定 globalExtensions.ts 的公开类型契约。
-// pnpm typecheck（tsc --noEmit）覆盖本文件。
-// 只引用 `Uni['request']` 的上层 API，类型增强才能随 uni 类型包变化。
+// 验证 globalExtensions.ts 的公开类型契约。
+// 类型扩展派生自 Uni['request']，会随安装的 uni 类型包同步更新。
 describe('axiosRequestConfig uni extension', () => {
   it('accepts uni-native request options', () => {
     const config: AxiosRequestConfig = {
@@ -34,8 +33,8 @@ describe('axiosRequestConfig uni extension', () => {
   })
 
   it('rejects an option that neither axios nor uni defines', () => {
-    // 负向断言：缺了它，增强可能退化成 index signature，拼写错误就再也报不出来。
-    // 必须用对象字面量，经过中间变量会绕过 excess property check。
+    // 负向断言：防止类型扩展退化为索引签名而放过未知选项。
+    // 使用对象字面量以触发多余属性检查。
     // @ts-expect-error unknown option must be rejected
     const rejected: AxiosRequestConfig = { url: '/api', notARealOption: 1 }
     expect(rejected.url).toBe('/api')
@@ -47,13 +46,13 @@ describe('axiosRequestConfig uni extension', () => {
   })
 
   it('types onHeadersReceived as the task listener', () => {
-    // 该配置项是回调本身，不是任务对象上的注册方法。
+    // onHeadersReceived 的类型是回调函数本身，不是任务对象上的注册方法。
     expectTypeOf<NonNullable<AxiosRequestConfig['onHeadersReceived']>>()
       .toEqualTypeOf<Parameters<UniNamespace.RequestTask['onHeadersReceived']>[0]>()
   })
 
   it('accepts the documented onHeadersReceived method', () => {
-    // README 的示例读 result.header。strict 下不能报隐式 any。
+    // README 示例读取 result.header。strict 模式下不能产生隐式 any。
     const config: AxiosRequestConfig = {
       url: '/api',
       onHeadersReceived(result) {

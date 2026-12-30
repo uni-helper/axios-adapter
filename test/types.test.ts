@@ -4,16 +4,16 @@ import axios from 'axios'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { createUniAppAxiosAdapter } from '../src'
 
-// 锁定 upload/download 的公开类型契约。expectTypeOf 断言由 pnpm typecheck（tsc
-// --noEmit，覆盖 test/ 目录）强制执行，vitest 运行时只是空操作。
-// 泛型行为与 axios 1.22 自带方法一致：<T = any, R = AxiosResponseDefault, D = any, P = any>。
+// 验证 upload 和 download 的公开类型契约。
+// pnpm typecheck 会执行 expectTypeOf 断言。
+// 泛型签名与 axios 1.22 一致：<T = any, R = AxiosResponseDefault, D = any, P = any>。
 const instance = axios.create({
   adapter: createUniAppAxiosAdapter(),
 })
 
 describe('upload/download type contract', () => {
   it('exports the adapter options type', () => {
-    // 参数类型必须可引用，否则使用者无法复用或扩展它。
+    // 参数类型必须对外导出，供调用方复用或扩展。
     const options: UserOptions = {}
     expect(options).toEqual({})
     expectTypeOf<Parameters<typeof createUniAppAxiosAdapter>[0]>()

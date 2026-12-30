@@ -18,11 +18,10 @@ type UniUploadTask = UniNamespace.UploadTask
 type UniUploadOptions = Parameters<Uni['uploadFile']>[0]
 type UniUploadFile = NonNullable<UniUploadOptions['files']>[number]
 
-// uni.uploadFile 不接收 axios 风格的表单体。它要文件与普通表单字段。
-// AxiosRequestConfig.data 可能是 FormData、File/Blob、JSON 字符串或普通对象。
-// 这里统一拆成 uni 认识的 files/formData。
-// 用 files 而不是 file：uni-h5 只认 files 或 filePath，只传 file 会以 "file error" 失败。
-// 小程序与 App 只有文件路径，调用方要传 filePath。
+// uni.uploadFile 只接收文件和表单字段。
+// resolveUploadBody 将 FormData、File/Blob、JSON 字符串和普通对象拆分为 files 与 formData。
+// 必须传 files 而非 file：uni-h5 只接受 files 或 filePath，只传 file 会报 "file error"。
+// 小程序和 App 端请通过 config.filePath 传入本地文件路径。
 interface UploadBody {
   files?: { name?: string, file?: Blob }[]
   formData: Record<string, unknown>
@@ -35,8 +34,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null
 }
 
-// 移除 Content-Type，避免 axios 默认的 application/json 或缺少 boundary 的
-// multipart/form-data 覆盖 uni.uploadFile 自动生成的 multipart boundary。
+// 移除 Content-Type。axios 默认的 application/json 或缺少 boundary 的
+// multipart/form-data 会覆盖 uni.uploadFile 生成的 boundary。
 function stripContentType(headers: unknown): Record<string, unknown> {
   if (!headers || typeof headers !== 'object')
     return {}
@@ -50,11 +49,11 @@ function stripContentType(headers: unknown): Record<string, unknown> {
 }
 
 function resolveUploadBody(data: unknown, name: string | null | undefined): UploadBody {
-  // uni 的 name 不接受 null，统一收敛成 undefined。
+  // uni.uploadFile 的 name 不接受 null，转换为 undefined。
   name ??= undefined
   if (typeof FormData !== 'undefined' && data instanceof FormData) {
     const formData: Record<string, unknown> = {}
-    // 多个文件字段全部保留。uni 的 files 本来就是数组，覆盖会静默丢文件。
+    // 保留所有文件字段。uni.uploadFile 的 files 是数组，覆盖会丢失文件。
     const files: { name?: string, file: Blob }[] = []
     data.forEach((value, key) => {
       if (typeof Blob !== 'undefined' && value instanceof Blob)
@@ -112,18 +111,18 @@ const uniAppUpload: Method = (config) => {
     const responseConfig = config as InternalAxiosRequestConfig
 
     const onCanceled = new OnCanceled(config)
-    // config.file 表示单个文件，含义与 data 相同。
+    // config.file 表示单个文件，用途与 data 相同。
     const body = resolveUploadBody(config.data ?? config.file, config.name)
 
-    // 先声明 settled 与 task，避免 uni.uploadFile 同步触发 fail 时吞掉错误导致 Promise 挂起。
+    // 先声明 settled 和 task，防止同步 fail 回调被吞掉而导致 Promise 挂起。
     let settled = false
     let task: UniUploadTask | undefined
     const uploadOptions: UniUploadOptions = {
       ...requestOptions,
       header: stripContentType(requestOptions.header),
       name: config.name ?? undefined,
-      // data 拆出的文件优先。没有时用 config.files 传入的文件列表。
-      // uni 的类型只写了 File，但 uni-h5 的 files 分支同时接受 Blob。
+      // 优先使用从 data 提取的文件列表。没有提取结果时使用 config.files。
+      // uni 类型只声明了 File，但 uni-h5 的 files 分支也接受 Blob。
       files: (body.files ?? config.files) as UniUploadFile[] | undefined,
       filePath: config.filePath ?? undefined,
       formData: body.formData,
@@ -147,7 +146,7 @@ const uniAppUpload: Method = (config) => {
           return
         settled = true
 
-        // 例如 'uploadFile:fail file error'。按前缀归为网络错误。
+        // 例如 'uploadFile:fail file error'，按前缀映射为 ERR_NETWORK。
         reject(toAxiosError(readUniResult(error), 'uploadFile', responseConfig, task))
       },
       complete() {
@@ -155,13 +154,13 @@ const uniAppUpload: Method = (config) => {
       },
     }
 
-    // 参数类型缺少 success 时，uni.uploadFile 的重载声明返回 Promise。
-    // 运行时同步返回任务对象。这里按运行时行为取值。
+    // 缺少 success 时，uni.uploadFile 的重载类型声明返回 Promise。
+    // 运行时始终同步返回 UploadTask。
     task = uni.uploadFile(uploadOptions) as unknown as UniUploadTask
     if (settled)
       return
 
-    // 任务对象不一定提供进度回调（同步失败时可能返回 undefined），先检查再注册。
+    // 同步失败时 task 可能为 undefined，注册进度回调前先检查函数存在。
     if (typeof config.onUploadProgress === 'function' && typeof task?.onProgressUpdate === 'function')
       task.onProgressUpdate(progressEventReducer(config.onUploadProgress, false))
 

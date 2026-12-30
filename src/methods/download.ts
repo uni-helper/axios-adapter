@@ -26,7 +26,7 @@ const uniAppDownload: Method = (config) => {
     const responseConfig = config as InternalAxiosRequestConfig
 
     const onCanceled = new OnCanceled(config)
-    // 先声明 settled 与 task，避免 uni.downloadFile 同步触发 fail/complete 时遇到 TDZ 或漏清理。
+    // 先声明 settled 和 task，防止同步 fail 或 complete 回调触发 TDZ 错误。
     let settled = false
     let task: UniDownloadTask | undefined
     task = uni.downloadFile({
@@ -39,7 +39,7 @@ const uniAppDownload: Method = (config) => {
 
         const response: AxiosResponse = {
           config: responseConfig,
-          // uni.downloadFile 返回临时文件路径；微信小程序传入 filePath 时只返回 filePath。
+          // uni.downloadFile 返回临时文件路径。微信小程序传入 filePath 时返回 result.filePath。
           data: result.tempFilePath || (result as { filePath?: string }).filePath,
           headers: {},
           status: result.statusCode,
@@ -64,8 +64,8 @@ const uniAppDownload: Method = (config) => {
     if (settled)
       return
 
-    // uni-app 用 onProgressUpdate，浏览器用 ProgressEvent。这里通过 reducer 适配。
-    // 任务对象不一定提供进度回调（同步失败时可能返回 undefined），先检查再注册。
+    // 将 onProgressUpdate 转换为 AxiosProgressEvent。
+    // 同步失败时 task 可能为 undefined，注册前先检查函数存在。
     if (typeof config.onDownloadProgress === 'function' && typeof task?.onProgressUpdate === 'function')
       task.onProgressUpdate(progressEventReducer(config.onDownloadProgress, true))
 

@@ -5,7 +5,7 @@ import { createUniAppAxiosAdapter } from '../src'
 
 const adapter = createUniAppAxiosAdapter()
 
-// 让下一次 uni.request 调用走 fail 回调，模拟各平台上报的错误 payload
+// 让下一次 uni.request 调用走 fail 回调。
 function mockRequestFail(payload: unknown) {
   vi.mocked(uni.request).mockImplementationOnce(((options: UniApp.RequestOptions) => {
     setTimeout(() => options.fail?.(payload as any))
@@ -17,7 +17,7 @@ function mockRequestFail(payload: unknown) {
   }) as unknown as typeof uni.request)
 }
 
-// 让下一次 uni.downloadFile 调用走 fail 回调
+// 让下一次 uni.downloadFile 调用走 fail 回调。
 function mockDownloadFail(payload: unknown) {
   vi.mocked(uni.downloadFile).mockImplementationOnce(((options: UniApp.DownloadFileOption) => {
     setTimeout(() => options.fail?.(payload as any))
@@ -106,12 +106,12 @@ describe('axios instance with UniApp adapter', () => {
   })
 
   it('maps a fail status error to error.response and a settle-style code', async () => {
-    // uni-app 把 HTTP 错误状态也走 fail 回调，适配器需要补出标准 error.response
+    // uni-app 可能通过 fail 回调上报 HTTP 错误状态。适配器需要构造 error.response。
     mockRequestFail({ errMsg: 'request:fail http status error', statusCode: 503 })
 
     const error = await instance.get('/service-unavailable').catch(e => e)
 
-    // 5xx 对应 ERR_BAD_RESPONSE，消息格式与 axios settle 一致
+    // 5xx 状态码对应 ERR_BAD_RESPONSE，消息格式与 axios settle 一致。
     expect(error.code).toBe('ERR_BAD_RESPONSE')
     expect(error.message).toBe('Request failed with status code 503')
     expect(error.response.status).toBe(503)
@@ -176,16 +176,14 @@ describe('axios instance with UniApp adapter', () => {
   })
 
   it('defaults an absent method to undefined and lets uni apply GET', async () => {
-    // axios 的默认方法在 config 里可能缺失，resolve 只做大写转换，不补默认值，
-    // 由 uni 按自己的规则处理（此前适配器显式写 'GET'，行为不变）。
+    // resolveUniAppRequestOptions 不补默认 method，由 uni.request 自行默认使用 GET。
     await instance.get('/get')
     const sent = vi.mocked(uni.request).mock.calls.at(-1)![0]
     expect(sent.method).toBe('GET')
   })
 
   it('does not send the custom upload/download method names to uni', async () => {
-    // 'upload'/'download' 是适配器自定义的方法名，不是 HTTP 方法。
-    // uni.uploadFile / uni.downloadFile 没有 method 字段，传过去只是噪音。
+    // 'upload' 和 'download' 是适配器专用方法名，不要传给 uni.uploadFile 或 uni.downloadFile。
     vi.mocked(uni.downloadFile).mockImplementationOnce(((options: UniApp.DownloadFileOption) => {
       setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', tempFilePath: 'tmp' }))
       return {
@@ -204,8 +202,7 @@ describe('axios instance with UniApp adapter', () => {
   })
 
   it('maps a FormData body to uni file and formData fields', async () => {
-    // uni.uploadFile 不认识 axios 的 FormData：文件要放 file，普通字段要放 formData。
-    // 修复前这两项都没有传，H5 端会以 "file error" 失败。
+    // 将 FormData 中的文件放入 files，普通字段放入 formData。
     vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
       setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', data: 'ok' }))
       return {
@@ -225,7 +222,7 @@ describe('axios instance with UniApp adapter', () => {
     await instance.upload('https://example.com/upload', form)
 
     const sent = vi.mocked(uni.uploadFile).mock.calls.at(-1)![0]
-    // uni-h5 只认 files/filePath；只传 file 会以 "file error" 失败
+    // uni-h5 只接受 files 或 filePath。只传 file 会报 "file error"。
     expect(sent.files).toEqual([
       { name: 'file', file },
     ])
@@ -255,7 +252,7 @@ describe('axios instance with UniApp adapter', () => {
   })
 
   it('keeps every file when FormData has more than one', async () => {
-    // 旧实现用单个 file 变量，后一个覆盖前一个，多文件静默丢数据。
+    // FormData 包含多个文件时必须全部保留在 files 数组中。
     vi.mocked(uni.uploadFile).mockImplementationOnce(((options: UniApp.UploadFileOption) => {
       setTimeout(() => options.success?.({ statusCode: 200, errMsg: 'OK', data: 'ok' }))
       return {
@@ -279,7 +276,7 @@ describe('axios instance with UniApp adapter', () => {
   })
 
   it('rejects a Blob body on the uni.request path instead of sending "[object Blob]"', async () => {
-    // uni.request 只原样发送 string 与 ArrayBuffer，Blob 会变成 "[object Blob]"
+    // uni.request 只原样发送 string 和 ArrayBuffer，Blob 会变成 "[object Blob]"。
     const error = await instance.post('/post', new Blob(['abc'])).catch(e => e)
 
     expect(error.isAxiosError).toBe(true)
@@ -287,8 +284,7 @@ describe('axios instance with UniApp adapter', () => {
   })
 
   it('rejects FormData on the uni.request path instead of sending an empty body', async () => {
-    // uni.request 按 Content-Type 手工拼 body，multipart 会退化成空串，
-    // 服务端拿不到任何字段。适配器应明确报错，引导调用方改用 upload。
+    // uni.request 不能发送 FormData。在调用 uni.request 前直接以 ERR_NOT_SUPPORT 拒绝。
     const form = new FormData()
     form.append('file', new Blob(['x']), 'a.txt')
 
@@ -300,8 +296,8 @@ describe('axios instance with UniApp adapter', () => {
   })
 
   it('sends an empty url instead of undefined when neither url nor params exist', async () => {
-    // buildURL 对空地址返回 undefined；uni 在缺少地址时会拒绝请求，故回退为空串。
-    // 这里必须用不带 baseURL 的实例，否则地址会由 baseURL 补全。
+    // buildURL 对空地址返回 undefined。uni.request 要求 url 为字符串，故回退为空串。
+    // 此处使用不带 baseURL 的实例，防止地址被 baseURL 补全。
     const bareInstance = axios.create({ adapter })
     mockRequestFail({ errMsg: 'request:fail' })
 
@@ -343,7 +339,7 @@ describe('axios instance with UniApp adapter', () => {
   })
 
   it('calls the config onHeadersReceived listener with the response headers', async () => {
-    // uni 的任务对象提供 onHeadersReceived。适配器要把用户回调交给它。
+    // 将 config.onHeadersReceived 注册到任务对象的 onHeadersReceived。
     const listener = vi.fn()
     const onHeadersReceived = vi.fn((callback: (result: unknown) => void) => {
       callback({

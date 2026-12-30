@@ -7,8 +7,8 @@ vi.mock('local-pkg', () => ({
   isPackageExists: isPackageExistsMock,
 }))
 
-// 插件的唯一契约是这些路径字符串。axios 或 form-data 改路径后，polyfill 会静默失效。
-// unplugin 的 raw 返回联合类型；这里只取工厂返回的 transform 钩子。
+// 插件匹配 axios 和 form-data 的内部模块路径。
+// 此测试用于及时发现上游路径变更。
 function createTransform() {
   const resolved = unplugin.raw(undefined, { framework: 'vite' }) as unknown as {
     transform: (code: string, id: string) => { code: string } | undefined

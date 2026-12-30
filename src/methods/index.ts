@@ -4,11 +4,9 @@ import uniAppDownload from './download'
 import uniAppRequest from './request'
 import uniAppUpload from './upload'
 
-// 按 method 路由到对应的 uni-app API 实现。
-// 'download'/'upload' 是适配器自定义的方法名，分别映射到 uni.downloadFile/uni.uploadFile。
-// 名字都带 uniApp 前缀。打包后这些实现会变成 dist 的顶层声明。
-// 小程序的脚本共享同一个全局词法作用域，upload/download/request 这类名字会被应用代码抢占，
-// 导致 dev 构建报 "Identifier 'upload' has already been declared"。
+// 根据 config.method 选择对应的 uni-app 网络 API 实现。
+// 'download' 映射到 uni.downloadFile，'upload' 映射到 uni.uploadFile。
+// 模块顶层名称统一使用 uniApp 前缀，避免小程序共享词法作用域发生标识符冲突。
 export function getUniAppMethod(config: AxiosRequestConfig): Method {
   switch (config.method?.toLowerCase()) {
     case 'download':
