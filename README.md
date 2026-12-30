@@ -102,7 +102,7 @@ axios.defaults.adapter = createUniAppAxiosAdapter()
 
 配置完成后，即可像往常一样使用 `axios.get`、`axios.post` 等方法发起请求。
 
-`uni.request` 本身没有默认超时，适配器设置了 60 秒的默认超时，可通过 `config.timeout` 覆盖。`timeout: 0` 保持 axios 的语义，表示不超时。
+`axios.defaults.timeout` 默认为 `0`（不超时）。适配器会把 `0`、`Infinity` 及超过 32 位定时器上限的值映射为 `2147483647` ms（避免 `uni.*` 立即超时或定时器溢出）；需要超时限制时请显式设置 `config.timeout` 或 `axios.defaults.timeout`。负数超时会在发起请求前直接以 `ETIMEDOUT` 拒绝，超时错误优先使用 `config.timeoutErrorMessage`。仅在绕过 axios 默认值直接调用适配器且未传 `timeout` 时才回退为 60 秒。
 
 ## 使用
 
@@ -191,14 +191,16 @@ axios.upload('/', new File([
   new Blob()
 ], 'fake file'))
 
-// 小程序和 App 用文件路径，不传 FormData
-axios.upload('/upload', undefined, {
+// 小程序和 App 用文件路径，可同时传普通对象作为 formData 字段
+axios.upload('/upload', { tag: 'v1' }, {
   filePath: '/tmp/fake-file',
   name: 'file',
 })
 ```
 
-适配器会把 `data` 拆成 `uni.uploadFile` 认识的 `files` 和 `formData`。H5 端只用 `files` 或 `filePath`；只传 `file` 会以 `file error` 失败，因此适配器始终传 `files`。
+适配器会把 `data` 拆成 `uni.uploadFile` 认识的 `files` 和 `formData`，并透传 `config.name`、`config.filePath`。上传时会自动移除 `Content-Type` 请求头，避免 axios 默认的 `application/json` 或缺少 boundary 的 `multipart/form-data` 覆盖底层自动生成的 boundary。H5 端只用 `files` 或 `filePath`；只传 `file` 会以 `file error` 失败，因此适配器始终传 `files`。
+
+下载时支持通过 `config.filePath` 指定本地保存路径，微信等平台只返回 `result.filePath` 时会自动回退到该字段。
 
 ### 监听进度和响应头
 
@@ -219,7 +221,7 @@ axios.upload('/upload', data, {
 })
 ```
 
-三种请求都接受 `onHeadersReceived`。运行时提供该回调时才会触发：应用端的上传、下载任务会跳过它。`onDownloadProgress` 和 `onUploadProgress` 的事件格式与浏览器端 axios 一致（上传事件带 `upload: true`，下载事件带 `download: true`）。下载和上传响应的 `headers` 为空对象。
+三种请求都接受 `onHeadersReceived`。运行时提供且已实现该回调时才会触发：H5 和 App 端的上传、下载任务会抛 `Method not implemented.`，适配器会自动跳过。`onDownloadProgress` 和 `onUploadProgress` 的事件格式与浏览器端 axios 一致（上传事件带 `upload: true`，下载事件带 `download: true`）；总长度未知或非正数时 `lengthComputable` 为 `false`。下载响应的 `headers` 为空对象，上传响应会透传运行时返回的 `header`。
 
 ### 小程序
 
@@ -240,7 +242,7 @@ export default {
 }
 ```
 
-插件只替换 axios 内部的 FormData/Blob 引用。适配器不依赖这两个类。
+插件只在安装了对应 polyfill 时替换 axios 内部的 FormData/Blob 引用；未安装时保留 axios 1.22 自身的 `null` 回退。适配器不依赖这两个类。
 
 小程序没有全局 FormData，上传接口也只接受文件路径：
 
@@ -259,17 +261,17 @@ export default {
 - `upload`/`download` 在导入时挂载到 `Axios.prototype`。这是模块级副作用，只执行一次。
 - 返回值：标准的 `AxiosAdapter` 函数。
 
-### `axios.upload<T = any, D = any, P = any>(url: string, data?: D, config?: AxiosRequestConfig<D, P>): Promise<AxiosResponse<T, D, {}, P>>`
+### `axios.upload<T = any, R = AxiosResponseDefault, D = any, P = any>(url: string, data?: D, config?: AxiosRequestConfig<D, P>): Promise<R extends AxiosResponseDefault ? AxiosResponse<T, D, {}, P> : R>`
 
-以 `uni.uploadFile` 发送上传请求。`data` 可以是 `FormData`（文件字段 + 普通字段）、`File`/`Blob`，或 JSON 字符串。`FormData` 里的多个文件字段会全部保留。也可以用 `config.file` 传单个文件，或用 `config.files` 传文件列表。小程序和 App 需通过 `config.filePath` 传文件路径。
+以 `uni.uploadFile` 发送上传请求。`data` 可以是 `FormData`（文件字段 + 普通字段）、`File`/`Blob`、JSON 对象字符串或普通对象（如关闭 `transformRequest` 时）。`FormData` 里的多个文件字段会全部保留。也可以用 `config.file` 传单个文件，或用 `config.files` 传文件列表。小程序和 App 需通过 `config.filePath` 传文件路径，并可通过 `config.name` 指定表单字段名。上传请求会自动移除 `Content-Type`，响应会透传运行时返回的 `header`。
 
-`uni.request` 只能原样发送字符串和 `ArrayBuffer`。用 `axios.post` 传 `FormData` 或 `Blob` 会以 `ERR_NOT_SUPPORT` 拒绝，请改用 `axios.upload`。
+`uni.request` 只能原样发送字符串和 `ArrayBuffer`。用 `axios.post`（或 `axios.postForm` 配合 `env.FormData`）传 `FormData` 或 `Blob` 会以 `ERR_NOT_SUPPORT` 拒绝，请改用 `axios.upload`。
 
-### `axios.download<T = any, D = any, P = any>(url: string, config?: AxiosRequestConfig<D, P>): Promise<AxiosResponse<T, D, {}, P>>`
+### `axios.download<T = any, R = AxiosResponseDefault, D = any, P = any>(url: string, config?: AxiosRequestConfig<D, P>): Promise<R extends AxiosResponseDefault ? AxiosResponse<T, D, {}, P> : R>`
 
-以 `uni.downloadFile` 发起下载请求，`response.data` 为下载文件的临时路径（`tempFilePath`）。
+以 `uni.downloadFile` 发起下载请求，`response.data` 为下载文件的临时路径（`tempFilePath`，微信小程序传入 `config.filePath` 时回退为 `result.filePath`）。
 
-泛型已与 axios 自带方法对齐：`T` 为响应数据类型，`D`/`P` 分别对应请求数据与 `params`。旧版的第二个泛型参数 `R`（自定义返回类型）已移除——axios 1.19 起其默认值 `AxiosResponseDefault` 未导出，无法继续透传 `R`。
+泛型已与 axios 1.22 自带方法对齐：`T` 为响应数据类型，`R` 为自定义返回类型（默认 `AxiosResponseDefault`，供响应拦截器解包数据的项目指定），`D`/`P` 分别对应请求数据与 `params`。
 
 ## 版本策略
 

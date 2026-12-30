@@ -30,27 +30,27 @@ pnpm build:play:mp-weixin   # pnpm -C playground run build:mp-weixin
 
 | Module | Role |
 |---|---|
-| `src/index.ts` | Entry — exports `createUniAppAxiosAdapter()`, mounts `upload`/`download` on `Axios.prototype` once at module load |
+| `src/index.ts` | Entry — exports `createUniAppAxiosAdapter()`, mounts `upload`/`download` on `Axios.prototype` once at module load using `mergeConfig(config \|\| {}, { method, url, data })` |
 | `src/methods/index.ts` | `getUniAppMethod()` routes by `config.method` → `uniAppRequest` / `uniAppDownload` / `uniAppUpload` |
-| `src/methods/request.ts` | `uni.request` handler — rejects `FormData`/`Blob` bodies (uni cannot send them), merges DingTalk-Android array headers, maps `request:fail timeout` to `ETIMEDOUT` and other `request:fail*` to `ERR_NETWORK`, routes the http-status `errMsg` through `settle` so `validateStatus` applies, passes `cookies` through |
-| `src/methods/download.ts` | `uni.downloadFile` handler — `response.data` is `tempFilePath`, response `headers` is `{}`, `onDownloadProgress` adapted via `progressEventReducer` |
-| `src/methods/upload.ts` | `uni.uploadFile` handler — merges `config.data` (`FormData`/`File`/`Blob`/JSON string), `config.file` (single file) and `config.files` (file list) into uni `files` + `formData`; response `headers` is `{}`; `onUploadProgress` adapted via `progressEventReducer` |
-| `src/methods/onCanceled.ts` | CancelToken + AbortController wiring — never classifies by `instanceof Event`, because mini-program runtimes have no `Event` constructor |
-| `src/utils.ts` | `resolveUniAppRequestOptions` (config → shared uni params: whitelisted uni options including an explicit `dataType`, 60s default timeout, uppercased `method`, Basic Auth header honoring `transitional.encodeBasicAuthUsername`, empty-string `url` fallback), `readUniResult` (narrows the platform-specific callback payload: errMsg/statusCode/data/header), `toAxiosError` (the one `*:fail` → AxiosError mapping all three methods share), `subscribeHeaders` (guards `onHeadersReceived`, which app upload/download tasks lack), `progressEventReducer` (upload uses `totalBytesSent`, download uses `totalBytesWritten`) |
+| `src/methods/request.ts` | `uni.request` handler — rejects `FormData`/`Blob` bodies (including `config.env.FormData` and tagged objects), rejects negative timeouts before dispatch, guards synchronous `fail`/`complete`, normalizes DingTalk-Android array headers without mutating `result`, routes the http-status `errMsg` through `settle` so `validateStatus` applies, passes `cookies` through |
+| `src/methods/download.ts` | `uni.downloadFile` handler — forwards `config.filePath`, `response.data` uses `tempFilePath \|\| filePath`, response `headers` is `{}`, rejects negative timeouts before dispatch, guards synchronous `fail`/`complete`, `onDownloadProgress` adapted via `progressEventReducer(cb, true)` |
+| `src/methods/upload.ts` | `uni.uploadFile` handler — forwards `config.name`, strips `Content-Type` so multipart boundary is generated natively, merges `config.data` (`FormData`/`File`/`Blob`/plain-object JSON string/plain object), `config.file`, and `config.files` into uni `files` + `formData`; forwards normalized response `headers`; rejects negative timeouts before dispatch; guards synchronous `fail`/`complete`; `onUploadProgress` adapted via `progressEventReducer(cb, false)` |
+| `src/methods/onCanceled.ts` | CancelToken + AbortController wiring — checks pre-canceled state before subscribing, sets `unsubscribe` before subscribing so synchronous cancels clean up both sources, guards duplicate cancel calls, never classifies by `instanceof Event` |
+| `src/utils.ts` | `resolveUniAppRequestOptions` (config → shared uni params: whitelisted uni options including `dataType`/`enableProfile`/`httpDNSTimeout`/`redirect`/`useHighPerformanceMode`, `timeout: 0`/`Infinity`/overflow mapped to `2147483647`, standalone `undefined` fallback 60s, Basic Auth with pure-JS Latin-1 base64 fallback when `btoa` is missing and `transitional.encodeBasicAuthUsername`, `toJSON(true)` headers, empty-string `url` fallback), `normalizeUniHeaders`, `createNegativeTimeoutError`, `readUniResult`, `toAxiosError` (`timeout` → `ETIMEDOUT` honoring `timeoutErrorMessage`, `abort` → `ECONNABORTED`, other `*:fail*` → `ERR_NETWORK`), `subscribeHeaders` (guards missing or `Method not implemented.` stubs), `progressEventReducer` (explicit direction flag, unknown/non-positive totals → `lengthComputable: false`, monotonic byte clamping) |
 | `src/types.ts` | Public types: `Options`, `UserOptions` (exported from the entry), `Method`, `UniNetworkRequestWithoutCallback` |
-| `src/globalExtensions.ts` | Module augmentation on `axios` — extends `AxiosRequestConfig` from `Parameters<Uni['request']>[0]` (derived, so it follows the installed uni type package) plus an `onHeadersReceived` listener typed from `UniNamespace.RequestTask`; adds `upload`/`download` to `Axios` |
+| `src/globalExtensions.ts` | Module augmentation on `axios` — extends `AxiosRequestConfig` from uni request/upload/download parameters excluding axios-owned colliding keys plus `onHeadersReceived` typed from `UniNamespace.RequestTask`; adds `upload`/`download` to `Axios` with `<T, R = AxiosResponseDefault, D, P>` |
 | `src/unplugin.ts` | Build plugin (unplugin) — see below |
-| `src/vite.ts` / `src/webpack.ts` | Thin re-exports of `unplugin.vite` / `unplugin.webpack` |
+| `src/vite.ts` / `src/webpack.ts` | Thin re-exports of `unplugin.vite` / `unplugin.webpack` (`webpack.ts` uses a self-contained structural plugin type so `.d.ts` has no unresolved `WebpackPluginInstance`) |
 
 ### unplugin transform
 
-Active only when `process.env.UNI_PLATFORM` includes `mp` (mini-program builds). Performs three build-time replacements:
+Active only when `process.env.UNI_PLATFORM` includes `mp` (mini-program builds). Normalizes backslashes in `id` for Windows compatibility and performs up to three build-time replacements:
 
 1. `form-data/lib/browser.js`: `window` → `globalThis` (mini-programs have no `window`).
-2. `axios/.../FormData.js`: import `miniprogram-formdata` if installed, else stub an empty `class FormData`.
-3. `axios/.../Blob.js`: import `miniprogram-blob` if installed, else stub an empty `class Blob`.
+2. `axios/lib/platform/browser/classes/FormData.js`: replaced with `miniprogram-formdata` **only if installed**; otherwise left untouched so axios 1.22's `null` fallback remains intact.
+3. `axios/lib/platform/browser/classes/Blob.js`: replaced with `miniprogram-blob` **only if installed**; otherwise left untouched so axios 1.22's `null` fallback remains intact.
 
-`miniprogram-formdata` / `miniprogram-blob` are optional — detected via `local-pkg`'s `isPackageExists`; absence degrades gracefully to the empty stubs.
+`miniprogram-formdata` / `miniprogram-blob` are optional — detected via `local-pkg`'s `isPackageExists`.
 
 ## Conventions
 
