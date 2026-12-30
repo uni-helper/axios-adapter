@@ -1,10 +1,11 @@
 // 把 uni-app 的请求参数并入 AxiosRequestConfig。用户无需自行声明就能透传
 // enableHttp2、enableQuic 等平台参数。
 // 类型取自 uni.request 的实参类型，不重写选项列表。uni 类型包更新后自动跟随。
-// 回调(success/fail/complete)与 header 由适配器处理，需要排除。
+// 回调(success/fail/complete)、header 以及与 axios 自有定义冲突的键需要排除，
+// 否则开启 skipLibCheck: false 时声明合并会触发 TS2430。
 type UniRequestOptions = Omit<
   Parameters<Uni['request']>[0],
-  'success' | 'fail' | 'complete' | 'header'
+  'url' | 'data' | 'method' | 'timeout' | 'responseType' | 'withCredentials' | 'success' | 'fail' | 'complete' | 'header'
 >
 
 // onHeadersReceived 在任务对象上，不在请求参数里，单独补入。
@@ -15,11 +16,11 @@ type UniRequestHeadersListener = Parameters<UniNamespace.RequestTask['onHeadersR
 // fileType 只对支付宝小程序的 file 参数有效，适配器不用它，故排除。
 type UniUploadOptions = Omit<
   Parameters<Uni['uploadFile']>[0],
-  'success' | 'fail' | 'complete' | 'header' | 'formData' | 'fileType'
+  'url' | 'timeout' | 'success' | 'fail' | 'complete' | 'header' | 'formData' | 'fileType'
 >
 type UniDownloadOptions = Omit<
   Parameters<Uni['downloadFile']>[0],
-  'success' | 'fail' | 'complete' | 'header'
+  'url' | 'timeout' | 'success' | 'fail' | 'complete' | 'header'
 >
 
 interface UniRequestHooks {
@@ -27,6 +28,10 @@ interface UniRequestHooks {
 }
 
 declare module 'axios' {
+  type UniAxiosResponseResult<T, R, D, P> = R extends AxiosResponseDefault
+    ? Awaited<AxiosPromise<T, D, P>>
+    : R
+
   export interface AxiosRequestConfig extends UniRequestOptions,
     UniUploadOptions,
     UniDownloadOptions,
@@ -36,21 +41,19 @@ declare module 'axios' {
     cookies?: string[]
   }
 
-  // axios 1.19 起 request 的返回类型改为 AxiosResponseResult<T, R, D, P>。
-  // R 的默认值 AxiosResponseDefault 未导出，无法在这里复刻 Promise<R> 的透传。
-  // 因此直接声明解析后的返回类型（AxiosPromise 即 AxiosResponse<T, D, {}, P>）。
-  // 泛型顺序与 axios 自带方法一致：T 在前，去掉 R。
+  // axios 1.22 的 ESM/CJS 类型声明均已导出 AxiosResponseDefault，
+  // 恢复 R 泛型以与 axios 自带方法对齐，方便拦截器解包响应数据的项目声明返回类型。
   export interface Axios {
-    upload: <T = any, D = any, P = any>(
+    upload: <T = any, R = AxiosResponseDefault, D = any, P = any>(
       url: string,
       data?: D,
       config?: AxiosRequestConfig<D, P>,
-    ) => AxiosPromise<T, D, P>
+    ) => Promise<UniAxiosResponseResult<T, R, D, P>>
 
-    download: <T = any, D = any, P = any>(
+    download: <T = any, R = AxiosResponseDefault, D = any, P = any>(
       url: string,
       config?: AxiosRequestConfig<D, P>,
-    ) => AxiosPromise<T, D, P>
+    ) => Promise<UniAxiosResponseResult<T, R, D, P>>
   }
 }
 
